@@ -6,6 +6,8 @@
 #   首启自动生成、无需示例文件；配置形状见 config.example.json（那份是**不含任何真实 Key** 的文档）。
 config.json*
 gateway.pid
+guard.off
+guard.pid
 logs/
 metrics.json*
 usage_log.json*

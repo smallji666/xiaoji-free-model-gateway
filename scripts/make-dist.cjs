@@ -14,6 +14,9 @@
  *   node scripts/make-dist.cjs           生成 dist/xiaoji-free-model-<日期>.zip
  *   node scripts/make-dist.cjs --dir     只组装 dist/xiaoji-free-model/ 目录, 不打包
  *   node scripts/make-dist.cjs --list    只打印会进包的清单, 什么都不写
+ *   node scripts/make-dist.cjs --portable 额外塞进 node/node.exe + start.vbs（便携包：
+ *                                        解压双击就能用，目标机器不需要装 Node）
+ *   node scripts/make-dist.cjs --portable --node <node.exe 路径>   指定要打包的运行时
  */
 
 const fs = require('fs')
@@ -62,6 +65,43 @@ const COPY_FILES = [
 // ⚠ docs/ 必须进包：README 的详细内容已拆到 docs/，只带 README 的话包内**所有文档链接都会断**。
 const COPY_DIRS = [['assets', 'assets'], ['docs', 'docs']]
 
+// ── 便携包额外内容（--portable）──
+// 为什么不是 Node SEA / 单文件 exe：server.mjs 里有 21 处 `__dirname`（读 config.json、
+// assets/、logs/、dashboard.html…），而 SEA 的虚拟文件系统里**没有真实目录**，这些全部失效；
+// 再加上 ESM 入口 + postject 注入 + Windows 签名，等于为了"省一个文件夹"重写整个项目。
+// 而"便携文件夹 + 自带 node.exe"体积一样（~87MB）、体验几乎一样（双击 start.vbs，
+// 无窗口、自动开浏览器）、**零代码改动**，目标机器不需要装 Node。
+// ⚠ node.exe 是官方 Node 二进制（MIT），随包分发需保留其 LICENSE 声明。
+const PORTABLE_FILES = [
+  ['packaging/start.vbs', 'start.vbs'],
+  // 版本号从 package.json 读；不带它，仪表盘角落会显示 0.0.0-dev。
+  ['package.json', 'package.json'],
+  // 说明必须换：普通包让用户「先装 Node」，便携包自带 Node —— 照抄会误导。
+  ['packaging/START-HERE-portable.txt', 'START-HERE.txt'],
+  // 便携包**不带 docs/ 和 scripts/**。源码 README 与 docs/usage.md 里有 14 处
+  // `node scripts/...` 命令（setup-client / guard / autostart / 测试），
+  // 照搬会让用户照着敲一条不存在的命令。换成自包含的速查页。
+  ['packaging/README-portable.md', 'README.md'],
+]
+const NODE_DST = 'node/node.exe'
+
+// 找要打包的 node.exe：显式 --node > 当前进程自己的 > WorkBuddy 托管的最新版 > PATH
+function findNodeExe(explicit) {
+  const cands = []
+  if (explicit) cands.push(explicit)
+  if (process.execPath && /node(\.exe)?$/i.test(process.execPath)) cands.push(process.execPath)
+  const base = path.join(process.env.USERPROFILE || process.env.HOME || '', '.workbuddy-ai/binaries/node/versions')
+  try {
+    const cur = fs.readFileSync(path.join(base, 'current'), 'utf8').trim()
+    if (cur) cands.push(path.join(base, cur, 'node.exe'))
+    for (const d of fs.readdirSync(base).sort().reverse()) cands.push(path.join(base, d, 'node.exe'))
+  } catch {}
+  for (const c of cands) {
+    try { if (fs.statSync(c).isFile() && fs.statSync(c).size > 20 * 1024 * 1024) return c } catch {}
+  }
+  return null
+}
+
 // 需要带 UTF-8 BOM 的文本文件 —— 不加的话老版本记事本会按 GBK 解出乱码
 const BOM_FILES = new Set(['START-HERE.txt'])
 
@@ -88,17 +128,33 @@ function walkFiles(dir, base) {
   return out.sort()
 }
 
-function collect() {
+function collect(portable, nodeExe) {
   const list = []
   for (const [src, dst] of COPY_FILES) {
+    // 便携包自带 Node，普通版说明里的「第 1 步 装 Node.js」在这里是错的；
+    // README 里的 `scripts/...` 命令在便携包里也不存在。两者都由 PORTABLE_FILES
+    // 里的同名文件顶掉（后写者胜）。
+    if (portable && (dst === 'START-HERE.txt' || dst === 'README.md')) continue
     const full = path.join(ROOT, src)
     if (!fs.existsSync(full)) { errors.push(`缺文件: ${src}`); continue }
     list.push({ src: full, dst })
   }
   for (const [src, dst] of COPY_DIRS) {
+    // docs/ 里的 usage.md / testing.md / publishing.md 全是开发者文档，
+    // 里面 14 处 `scripts/...` 命令在便携包里跑不通。便携版只要 START-HERE + README。
+    if (portable && src === 'docs') continue
     const base = path.join(ROOT, src)
     if (!fs.existsSync(base)) { errors.push(`缺目录: ${src}`); continue }
     for (const r of walkFiles(base, base)) list.push({ src: path.join(base, r), dst: `${dst}/${r}` })
+  }
+  if (portable) {
+    for (const [src, dst] of PORTABLE_FILES) {
+      const full = path.join(ROOT, src)
+      if (!fs.existsSync(full)) { errors.push(`缺文件: ${src}（便携包入口）`); continue }
+      list.push({ src: full, dst })
+    }
+    if (!nodeExe) errors.push('找不到可打包的 node.exe（用 --node 指定）')
+    else list.push({ src: nodeExe, dst: NODE_DST })
   }
   return list
 }
@@ -143,7 +199,9 @@ function writeZip(entries, outPath) {
   let offset = 0
   for (const e of entries) {
     const nameBuf = Buffer.from(e.name, 'utf8')
-    const deflated = zlib.deflateRawSync(e.data, { level: 9 })
+    // 大文件（便携包里的 node.exe，87MB）用 6 级：9 级在它身上要多花几十秒，
+    // 体积只差 1~2MB —— 这是发布脚本，不是压测脚本。
+    const deflated = zlib.deflateRawSync(e.data, { level: e.data.length > 8 * 1024 * 1024 ? 6 : 9 })
     const useDeflate = deflated.length < e.data.length
     const body = useDeflate ? deflated : e.data
     const method = useDeflate ? 8 : 0
@@ -203,13 +261,18 @@ function main() {
   const argv = process.argv.slice(2)
   const dirOnly = argv.includes('--dir')
   const listOnly = argv.includes('--list')
+  const portable = argv.includes('--portable')
+  const ni = argv.indexOf('--node')
+  const nodeArg = ni >= 0 ? argv[ni + 1] : null
+  const name = portable ? `${PKG_NAME}-portable` : PKG_NAME
 
   if (typeof zlib.crc32 !== 'function') {
     console.error('[x] 这个脚本需要 Node ≥ 20.15 (用到 zlib.crc32)。当前: ' + process.version)
     process.exit(1)
   }
 
-  const sources = collect()
+  const nodeExe = portable ? findNodeExe(nodeArg) : null
+  const sources = collect(portable, nodeExe)
   if (errors.length) {
     console.error('[x] 打包中止:')
     for (const e of errors) console.error('    ' + e)
@@ -217,8 +280,9 @@ function main() {
   }
 
   if (listOnly) {
-    console.log(`会进包的文件 (${sources.length} 个):`)
+    console.log(`${portable ? '便携包' : '普通包'}会进包的文件 (${sources.length} 个):`)
     for (const s of sources) console.log('  ' + s.dst)
+    if (portable) console.log(`  （运行时来源: ${nodeExe}）`)
     return
   }
 
@@ -226,7 +290,7 @@ function main() {
   // 名字会比"今天"早一天，用户会以为拿到的是旧包（2026-10-10 实测：本地 10-10 00:37 → 包名 10-09）。
   const _d = new Date()
   const stamp = `${_d.getFullYear()}-${String(_d.getMonth() + 1).padStart(2, '0')}-${String(_d.getDate()).padStart(2, '0')}`
-  const stage = path.join(DIST_ROOT, PKG_NAME)
+  const stage = path.join(DIST_ROOT, name)
 
   // 清空重来 —— 免得上一轮的东西混进来。
   // ⚠ 只清**本包的目录**和**本包产出的 zip**, 不动 dist/ 里的其它东西(见 removeTree 的说明)。
@@ -234,7 +298,7 @@ function main() {
   // 上一轮的 zip 逐个 unlink(单文件删除不触发批量守卫)
   try {
     for (const f of fs.readdirSync(DIST_ROOT)) {
-      if (new RegExp(`^${PKG_NAME}-.*\\.zip$`).test(f)) { try { fs.unlinkSync(path.join(DIST_ROOT, f)) } catch {} }
+      if (new RegExp(`^${name}-.*\\.zip$`).test(f)) { try { fs.unlinkSync(path.join(DIST_ROOT, f)) } catch {} }
     }
   } catch {}
   fs.mkdirSync(stage, { recursive: true })
@@ -246,11 +310,18 @@ function main() {
     // ⚠ 出包前必须去敏（2026-11-07 补）：这个包是"直接发给别人"的，而源码注释里到处是
     //   `用户原话"…"` / `用户要求…` 这类归属措辞。原来只查密钥、不查个人信息，
     //   于是 42 个文件的包里带着十几处"某某人说"。改写只作用于**包内副本**，不动项目源文件
-    //   —— 与 sync-skill-dist 同一套规则（scripts/publish-rules.cjs 的 SANITIZE）。
+    //   —— 判据唯一来源是 scripts/publish-rules.cjs 的 SANITIZE，这里不自带副本。
     if (TEXT_EXT.test(s.dst) && !buf.includes(0)) {
       let text = buf.toString('utf8')
       for (const [re, to] of SANITIZE) text = text.replace(re, to)
       buf = Buffer.from(text, 'utf8')
+    }
+    // 便携包里没有 npm，也没有 scripts/ 目录。把 package.json 的 scripts 段剥掉，
+    // 只保留身份字段（版本号靠它显示），免得用户照着 `npm run ...` 敲一条跑不了的命令。
+    if (portable && s.dst === 'package.json') {
+      const p = JSON.parse(buf.toString('utf8'))
+      delete p.scripts
+      buf = Buffer.from(JSON.stringify(p, null, 2) + '\n', 'utf8')
     }
     if (BOM_FILES.has(s.dst)) buf = Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), buf])
     fs.writeFileSync(dst, buf)
@@ -269,10 +340,10 @@ function main() {
 
   let outPath = null
   if (!dirOnly) {
-    outPath = path.join(DIST_ROOT, `${PKG_NAME}-${stamp}.zip`)
+    outPath = path.join(DIST_ROOT, `${name}-${stamp}.zip`)
     const entries = []
     for (const rel of walkFiles(stage, stage)) {
-      entries.push({ name: `${PKG_NAME}/${rel}`, data: fs.readFileSync(path.join(stage, rel)) })
+      entries.push({ name: `${name}/${rel}`, data: fs.readFileSync(path.join(stage, rel)) })
     }
     writeZip(entries, outPath)
   }

@@ -2,8 +2,9 @@
 //
 // 为什么值得单独一个套件：`scripts/publish-rules.cjs` 的注释写着"唯一判据来源"，
 // 但"唯一"这件事**只靠人记**是守不住的 —— 2026-11-07 实测过：同一份密钥判据在
-// check-secrets / make-dist / pack-skill 里各抄了一份，已经漂了（Groq {30,} vs {20,}、
-// OpenRouter 只认 hex、缺 Bearer）。漂了的判据不是"少抓几条"，是"抓不到"。
+// check-secrets / make-dist / pack-skill / sync-skill-dist 里各抄了一份，已经漂了
+// （Groq {30,} vs {20,}、OpenRouter 只认 hex、缺 Bearer）。漂了的判据不是"少抓几条"，是"抓不到"。
+// 2026-12-02 技能包链路整体移除，现在消费者只剩 check-secrets 与 make-dist。
 // 所以这里把三件只写在注释里的事变成会报红的断言：
 //   ① 判据只有一份（打包脚本里不能再出现第二份密钥特征）
 //   ② 去敏只改路径里的用户名，**不能**把品牌名一起改掉（本机用户名恰好也叫 xiaoji）
@@ -86,7 +87,7 @@ ok(sanitize('用户原话："太乱了"').includes('太乱了'), '改写只换�
 //   可能落在字符串里（`https://`），硬剥反而会制造假象。
 const stripComments = (s) => s.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^[ \t]*\/\/.*$/gm, '')
 console.log('\n[3] 判据只有一份：特征名不许出现在 publish-rules.cjs 之外')
-const CONSUMERS = ['check-secrets.cjs', 'make-dist.cjs', 'pack-skill.cjs', 'sync-skill-dist.cjs']
+const CONSUMERS = ['check-secrets.cjs', 'make-dist.cjs']
 const LABELS = SECRET_RES.map(([n]) => n).concat(PERSONAL_RES.map(([n]) => n))
 for (const f of CONSUMERS) {
   const p = path.join(ROOT, 'scripts', f)
@@ -99,7 +100,7 @@ for (const f of CONSUMERS) {
 
 // ── [4] 自检失败不许回显命中原文 ──
 console.log('\n[4] 自检输出只报特征名，不回显命中原文')
-for (const f of ['make-dist.cjs', 'pack-skill.cjs', 'sync-skill-dist.cjs']) {
+for (const f of ['make-dist.cjs', 'check-secrets.cjs']) {
   const src = stripComments(fs.readFileSync(path.join(ROOT, 'scripts', f), 'utf8'))
   // 命中后把匹配到的子串打进日志 = 把 Key 的前几位抄进 Issue
   const leaks = /m\[0\]\.slice|match\(re\)\[0\]|\.exec\(text\)\[0\]/.test(src)
@@ -112,7 +113,12 @@ console.log('\n[5] 违禁文件名覆盖配置的备份形态')
 for (const name of ['config.json', 'config.json.bak', 'config.json.2026-10-01', 'config.json.prev', 'gateway.pid', 'usage_log.json']) {
   ok(FORBIDDEN_NAME.some((re) => re.test(name)), `拦住 ${name}`)
 }
+// 守护的运行时状态/痕迹也属于本机运行态，误打进包就等于把停用意图带了出去。
+for (const name of ['guard.off', 'guard.pid', 'guard.log']) {
+  ok(FORBIDDEN_NAME.some((re) => re.test(name)), `拦住 ${name}`)
+}
 ok(!FORBIDDEN_NAME.some((re) => re.test('config.example.json')), '⚠ 反断言：config.example.json 是模板，必须放行')
+ok(!FORBIDDEN_NAME.some((re) => re.test('guard.cjs')), '⚠ 反断言：guard.cjs 是部署侧脚本，必须放行')
 
 // ── [6] make-dist 真的做了去敏（而不是只查不洗） ──
 // 只查不洗的后果实测过：42 个文件的包里带着十几处"用户原话…"，闸门却是绿的。

@@ -30,7 +30,18 @@
 
 ## 30 秒跑起来
 
-**前提**：装好 [Node.js](https://nodejs.org/zh-cn) 18 或更高版本（`node -v` 能打印版本号即可）。
+### Windows · 便携版（不用装 Node，换电脑直接拷）
+
+从 Releases 下载 `xiaoji-free-model-portable-<日期>.zip`，**整个文件夹解压出来**，双击里面的
+`start.vbs` —— 没有黑框，后台起好网关后自动打开仪表盘。文件夹里已经带了官方 `node.exe`，
+换电脑时把整个文件夹拷过去就能继续用。想看日志/停止就双击 `start.bat` 选菜单。
+
+> 包内不含任何 Key。配好之后 `config.json` 里会有明文 Key，**别把这个文件发给别人**。
+> 开发者自行构建：`npm run portable`（产出约 34MB 的 zip，构建脚本会先做密钥自检）。
+
+### 源码版前提
+
+装好 [Node.js](https://nodejs.org/zh-cn) 18 或更高版本（`node -v` 能打印版本号即可）。
 
 ### Windows
 
@@ -141,7 +152,7 @@ node scripts/setup-client.cjs --list      # 只报告检测到哪些客户端
 | 路由、对冲、冷却、容错规则 | [docs/routing.md](docs/routing.md) |
 | 接口与文件一览 | [docs/api.md](docs/api.md) |
 | 测试台（怎么跑、怎么加） | [docs/testing.md](docs/testing.md) |
-| 打成 WorkBuddy 技能包并上架 | [docs/publishing.md](docs/publishing.md) |
+| 打包 / 出便携版 / 发布前盘查 | [docs/publishing.md](docs/publishing.md) |
 | 安全说明与已知局限 | [docs/security.md](docs/security.md) |
 | 变更记录 / 路线图 / 贡献指南 / 安全策略 | [CHANGELOG.md](CHANGELOG.md) · [ROADMAP.md](ROADMAP.md) · [CONTRIBUTING.md](CONTRIBUTING.md) · [SECURITY.md](SECURITY.md) |
 

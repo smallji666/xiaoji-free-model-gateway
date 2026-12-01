@@ -3,6 +3,189 @@
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 的结构，
 版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [1.0.4] - 2026-12-01
+
+回答「为什么不如竞品好用」的最后一公里：把**已经做了但用户看不见的事**摆到页面上，
+再把「换成新电脑就能用」变成一份真能发出去的产物。零依赖、零新增运行时文件（除了随包自带的 Node）。
+
+### 新增
+
+- **防扣费成绩单**（仪表盘）：右列「免费模型目录」上方一行绿条，显示「已把 125 个不该进池的模型挡在池外」，
+  悬停给出明细（实测撞到计费/下架 13 个 · 未通过免费校验 112 个 · 近 7 天新增 27 个）。
+  数据来自 `/api/state.guard`，没有任何新探测、没有新 I/O。为 0 时不显示 —— 不制造「我在保护你」的空话。
+  **为什么放在右列、独立成块**：左列本来就比右列高 68px，塞进左列首卡会涨到 114px 触发版面红线；
+  塞进目录卡内部会被 `renderCatalog()` 整块重建抹掉（注入假目录后必崩）。
+- **便携包**：`npm run portable` 产出 `dist/xiaoji-free-model-portable-<日期>.zip`（约 34MB）。
+  内含官方 `node.exe`（22.22.2，MIT）与 `start.vbs`：解压后**双击即可**，
+  无黑框、后台起网关、等 `/healthz` 真通了再自动开浏览器。换电脑整文件夹拷走即可，不用装 Node。
+  也带 `start.bat` 控制菜单（启动/停止/日志）与便携版 `START-HERE.txt`。
+  **为什么不是单文件 exe**：`server.mjs` 有 21 处 `__dirname`（config/assets/logs/dashboard），
+  Node SEA 的虚拟文件系统没有真实目录，等于为省一个文件夹重写整个项目；便携文件夹体积一样、零代码改动。
+- **启动器优先用自带 Node**：`小鸡开关.bat` 现在先找同目录的 `node\node.exe`，
+  找不到才回退到 WorkBuddy 托管版 / PATH。开发机上行为不变。
+
+### 修复
+
+- **成绩单根本没渲染**：第一版把渲染代码写进了 `loadStats()`，而那拉的是 `/api/stats`
+  （**没有 `guard` 字段**），条件恒假 → 后端 `total=125`、页面却整行隐藏。
+  截图看不出新代码 ⟷ 旧页面的差别，是 `layout-check` 新增的「可见性符合数据」断言当场抓到的：
+  它拿 `/api/state.guard` 当期望值，比对 `#guardline` **计算后**的 display。
+  ⚠ 只断言「元素存在」没用 —— 元素静态就带 `style="display:none"`。
+- **副标题**：从能力罗列换成用户能感知的一句：
+  「一个端点接入所有免费模型 · 用光了自动换下一家 · 每个模型都验过是真免费，不会偷偷扣钱」。
+
+### 收尾（2026-12-02，仍属 1.0.4）
+
+- **便携包不再塞源码文档**：zip 里没有 `scripts/`，源码 README + `docs/usage.md` 却有 14 处
+  `node scripts/...` 命令（含用户会用的 `setup-client.cjs`）。改用自包含的
+  `packaging/README-portable.md`、便携模式跳过 `docs/`、包内 `package.json` 剥掉 `scripts` 段。
+  包从 45 文件降到 37 文件 / 33.8MB。
+- **`sb-util.cjs --clean` 挂死**：`rmdirRetry` 的 `fs.rmSync(recursive)` 兜底被本机守卫拦下，
+  清理静默卡住 4 分钟以上、目录停在中间态。删掉兜底只重试 `rmdirSync`（空目录留着无害）。
+  重跑清掉 250 文件 / 11.15MB，`test/` 27MB → 1MB。
+- **文档漂移**：ROADMAP 4 处"守护仍未加"更正为已实现且默认不安装；测试项数按实跑修正
+  （873/25、local 73、batch4 29、publish-rules 47、setup-client 32）；README 截图换成合成数据新图。
+- **技能包重同步**：从 1.0.0 → 1.0.4，`guardline` 与 `guard` 字段均已进入包内。
+- **运行态**：旧进程（1.0.0）被已在运行的守护自动换成 1.0.4，`/api/state.guard.total=125`。
+- **移除技能包链路**：已安装的技能目录移入回收站；仓库内删掉 `sync-skill-dist.cjs`、
+  `pack-skill.cjs`、`package.json` 的 `skill` 脚本；`docs/publishing.md` 重写为"打包与发布"
+  （只留源码包 + 便携包）；`publish-rules-check` 的消费者表同步收缩。
+  另外删掉 5 个零引用脚本：`contact-sheet.html`、`imgs-to-svg.py`（依赖已不存在的 .tmp-logos）、
+  `shot.cjs`、`webshot.cjs`（一次性视觉复检）、`verify-providers.cjs`（文档无入口）。
+  相关历史记录仍在 CHANGELOG / ROADMAP，但不再有悬空路径。
+
+### 测试
+
+- `layout-check` 15 → **17 项**：新增可见性与文案健康度。实测 17/17。
+- `startup-files-check` 14 → **33 项**：新增便携包白名单（**不含 config.json / usage_log.json**，
+  含 `node/node.exe` + `start.vbs`）、自带 Node 优先级、启动器三件事、说明文件只有一份。
+- 便携包自检扫了 45 个文件 0 命中密钥；用包内 `node.exe` 真起过一次网关 `/healthz` 正常。
+  ⚠ 本机沙箱拦 `cscript`，`start.vbs` 只能做字节级验证（CRLF / 纯 ASCII / 无 BOM）+ 打包后回读校验。
+- 全量 `npm test` **868 通过 / 0 失败**（25 套件，2026-12-02 精简后最终回归）；`layout-check` 另测 17/17；
+  `npm run check` 与 `npm run secrets`（115 文件 0 命中）均通过。
+
+## [1.0.3] - 2026-12-01
+
+两个可感知的功能补全，都是把「已经在手上的信息」交出去，不新增依赖、不新增面板。
+
+### 新增
+
+- **`x-xiaoji-trail` 响应头**：回退链的明细。以前只有 `x-xiaoji-attempts: 2` 一个数字，
+  用户看到「回退过 2 次」却不知道是哪两家、为什么挂——明细只在 `usage_log` 里，要事后拿
+  request id 反查。现在前 3 条原因直接进响应头，让「这次为什么慢」当场可见。
+  ⚠ 值必须 `encodeURIComponent`：HTTP 头只能是 ASCII，而原因是中文，不编码 `setHeader` 会直接抛。
+  ⚠ 截断要在 encode **之前**，先 encode 再截会把多字节字符切成非法序列。
+  完整明细仍以 `usage_log` 为准（头里刻意只放前 3 条、每条 80 字）。
+- **思考内容跨协议转发**（Gemini / Ollama）：上游的 `reasoning_content` 以前只用于
+  「防空回答」判定、不转发。现在 Gemini 转成 `{text, thought:true}` 的 part（排在正文之前），
+  Ollama 转成 `message.thinking`（`content` 留空），流式与非流式都覆盖。
+  **OpenAI 协议本来就原样透传字节**，这次补了回归断言防止以后被「顺手转换」弄丢。
+
+### 刻意不做
+
+- **Anthropic 不转 `thinking` block**。它的 thinking block 需要 **signature**，而 signature 由
+  Anthropic 侧签发、我们无法为别家的思考内容伪造。硬造一个会被客户端校验拒绝，属于「看起来支持、
+  实际更糟」。宁可明确不转，也不给一个会坏的字段。
+- **Responses 同理**：`reasoning` item 需要 `encrypted_content`，同样无法伪造。
+
+### 测试
+
+- `protocol-test` 66 → **79 项**（+13）：思考内容四个入口（Gemini 非流式/流式、Ollama 非流式/流式）
+  + 两个反断言（思考**不能**混进正文，否则客户端会把思考当答案渲染）+ OpenAI 透传回归
+  + **Anthropic 流式工具调用输出**（agent 客户端几乎都走流式，而非流式对了不代表流式也对——
+  那条路要自己攒碎片再整块补发，是两段独立代码）。
+- `coalesce-retry-check` 24 → **28 项**（+4）：trail 头的存在性、可解码、指出真原因（含 429 与模型名）、
+  以及「必须是纯 ASCII」——最后这条守的是「中文没编码会让 `setHeader` 抛异常」。
+- 全量 **851 通过 / 0 失败**。
+
+## [1.0.2] - 2026-12-01
+
+修**跨协议工具调用**的一整族缺陷。这是 1.0.1 之后一次针对性排查的结果：
+按「输入方向 / 输出方向」把五个协议的转换逐条对照，发现**三个协议的输入方向都在丢工具调用历史**，
+且四个位置**此前零测试覆盖** —— 这解释了它们为什么能活到现在。
+
+### 修复
+
+影响面先说清楚：所有通过 `/v1/messages`、`/v1beta/models/…`、`/api/chat` 接入的 **agent 客户端**
+（Claude Code、Gemini CLI、Open WebUI 等），只要用到工具调用并需要多轮，**从第一轮之后就会崩** ——
+模型看不到上次调了什么工具、返回了什么，表现为"它突然忘了刚才做过什么"或直接重复调用同一个工具。
+
+- **Anthropic：`tool_use` / `tool_result` 被整个丢掉**。`anthropicToOpenAI` 原来是一行 map，
+  把每条消息都当纯内容转，而 `blocksToOpenAIContent` 只认 text / image。
+  现在 `tool_use` → `assistant.tool_calls[]`（`input` 序列化成 `arguments`，`content` 置 null），
+  `tool_result` → **独立的 `role:"tool"` 消息**（带 `tool_call_id`），且保证它紧跟在对应 assistant 之后。
+  同一条 user 消息里混着的普通文本仍单独成一条 user，不再被吞掉。
+- **Gemini：`functionCall` / `functionResponse` 被整个丢掉**。同一个错误。额外一层：
+  Gemini 用 **name** 关联调用与响应、没有 call id，转 `role:"tool"` 时按名字从前面那条 model
+  消息回填 `tool_call_id`（回填不上就现造一个，至少不丢整条消息）。
+  `functionResponse.response` 是对象，转文本时走 JSON 而不是 `String()`（否则是 `[object Object]`）。
+- **Ollama：`role:"tool"` 被降级成 `user`**，`tool_calls` 被丢掉，数组形态的 content 变空串。
+  修法同上，另加两处 Ollama 与 OpenAI 的差异：`function.arguments` 是对象要转字符串、
+  工具结果用 `tool_name` 关联要回填 id。
+- **`/api/tags`（Ollama 的模型列表）漏判供应商 `enabled`**。1.0.1 只修了 `/v1/models`，
+  用 Ollama 客户端的用户仍会看到停用那家的模型。现在两处口径一致。
+
+### 测试
+
+- `protocol-test` 43 → **66 项**（+23）。覆盖四个协议的**双向**工具调用转换。
+  输入方向的断言一律打在**上游实际收到的 payload** 上 —— 这是关键：块被丢掉之后上游照样返回 200，
+  只看网关的返回码完全抓不到（`lastBody` 因此新增在假上游里）。
+- 三处修复都做了**变异验证**：禁掉对应分支 → 断言精确变红 → 恢复。失败信息能直接看出病因，
+  例如 `[{"role":"user","content":"北京天气怎么样"},{"role":"assistant","content":"我查一下"},{"role":"user","content":"那要不要带伞"}]`
+  —— `tool_calls` 消失、`role:"tool"` 整条不见，一眼就是"工具历史丢了"。
+- **Responses 协议核对后确认无此问题**：它早就把连续多个 `function_call` 并进同一条 assistant 消息。
+  这条不修，但补了说明——同一族问题里，只有它是做对的。
+
+> 记一笔方法论：这一族 bug 的共同特征是**"输入方向没人测"**。之前的 43 项几乎都在验
+> "网关返回得对不对"，而丢块的症状是"网关返回得很正常"。**验输出只能证明输出层，验不了输入层。**
+
+## [1.0.1] - 2026-12-01
+
+修两处「关了还在列表里邀请你选」的一致性缺口。只改判定口径，不动路由内核、不新增面板。
+
+### 修复
+
+- **停用的供应商仍出现在 `/v1/models`**。列表循环写的是 `for (const p of CFG.providers)`，没有和路由
+  对齐 `p.enabled !== false`（`pickChain` 与候选构建都带这个条件）。后果很具体：用户把整家停用后，
+  它家的模型**依然留在客户端下拉框里**，而路由永远跳过它 —— 每次选中都失败，体感是「这家模型全坏了」。
+  现在停用即整家从列表消失，重新启用即回来。
+  `providerModels()` 对模型级的 `blocked` / `quarantine` / `disabledModels` 过滤本来就是对的，
+  这次补的只是供应商级那层。
+  ⚠ 刻意**不**过滤 `accountIssueActive()`：它是 12h TTL 的临时认知（Key 无权限 / 接入点路径错），
+  路由会自动跳过它并换家，客户端选中也不会真失败；过滤掉反而让用户看不到问题家的存在。
+- **浅检 `issues[]` 不报「池子空了」**。把供应商全停用、或模型全关掉之后，`/healthz` 仍回 `ok:true`，
+  客户端以为能干活，实际每个请求都失败。深检早有 `enabled.length === 0` 这个判定，但那要真打上游，
+  `.bat` 开关与客户端判活都用不上。现在浅检**零 I/O** 也能报出，且**不改 `ok`/`alive` 语义** ——
+  否则 `guard.cjs` 只看状态码，会把「活着但没模型」当成「死了」反复重启。
+
+### 测试
+
+- `features-check` 47 → **58 项**（+11）：停用/启用往返、`厂商/模型` 与裸名两条 id 都要消失、
+  `auto` 不被筛成空列表、`/api/state` 仍能看见该供应商（否则用户没有入口重新启用）、
+  浅检告警的出现与消失、以及 `ok`/`alive` 契约不变。
+- 两处修复都做了**变异验证**：禁掉修复 → 断言精确变红 → 恢复。第二次变异还暴露出
+  「只禁第一条分支不会红」—— 因为 `else if (!usable)` 在全停用时同样命中，两条互为兜底，
+  于是改成禁整个判定块才验出真红。记一笔：**变异要禁到"整条证据链"**，否则会误以为闸门有效。
+
+### 测试稳定性（顺手修掉一条假 FAIL）
+
+`autostart-check` 的 [11] 端到端冒烟会**随机红一条**（有时红「守护把网关拉起了」，有时红「关得掉」）。
+根因不在守护，在测试自己的时序配置：
+
+- 它为了跑得快把 `GUARD_COOLDOWN_MS` 压到 **200ms**，而假网关从 `spawn` 到 `listen` 要 200~400ms。
+  于是守护拉起第 1 台后，冷却就过了、健康检查还不通，又拉第 2 台 —— 两台抢同一端口，其中一台
+  `EADDRINUSE` 崩掉，测试状态随机变乱。
+- 「关得掉」那条还叠了一层：它用 `if (!alive()) break` 判「已清空」，而第 2 台是 `detached` 的
+  （设计如此：守护退出后网关要继续活着），在守护退出后才 listen 成功 → break 发生在它起来之前
+  → 900ms 后它起来了 → 判 FAIL。日志实测：`38.610 拉起 pid=19748` / `38.981 又拉 pid=5392`。
+
+修法是**把冷却调到长于启动时间**（1200ms）而不是放宽断言，settle 改成固定跑满窗口、每轮都杀。
+守护侧一行没动 —— 默认 `COOLDOWN_MS=60000` / `TICK_MS=30000`，真实配置下不可能 371ms 内拉两台。
+连跑 3 次 **49/0** 稳定。
+
+> 教训：这条假 FAIL 第一次全量时没暴露，是因为它显示 2.6s 跑完 49 项 —— 现在看那个耗时就该起疑
+> （[11] 光固定等待就有 3+1.5+2+2.5+0.9 秒）。**测试的耗时异常，和测试的红一样值得追。**
+
 ## [1.0.0] - 2026-11-07
 
 **首个正式发布版。** 版本号从这里**重新起算** —— 之前那串 1.0.0 → 1.3.0 是内部迭代编号，

@@ -446,7 +446,34 @@ const MANUAL_WHITELIST = {
   'api.cloudflare.com': { source: 'Cloudflare Workers AI(封闭名单, 防止烧穿 neuron 额度)', models: ['@cf/meta/llama-3.3-70b-instruct-fp8-fast', '@cf/meta/llama-4-scout-17b-16e-instruct', '@cf/openai/gpt-oss-120b', '@cf/google/gemma-4-26b-a4b-it', '@cf/zai-org/glm-4.7-flash', '@cf/mistralai/mistral-small-3.1-24b-instruct', '@cf/deepseek-ai/deepseek-r1-distill-qwen-32b', '@cf/meta/llama-3.1-8b-instruct'], openFree: false },
   // ModelScope: 每天 250 魔粒额度制, 名单外模型照样扣魔粒甚至转收费 -> 必须封闭名单(与上方注释一致)
   'api-inference.modelscope.cn': { source: 'ModelScope', models: [], openFree: false },
-  'integrate.api.nvidia.com': { source: 'NVIDIA NIM', models: [], openFree: true },
+  // NVIDIA NIM(2026-11-08 实测订正): 官网目录标 45 个 Free Endpoint, 但那是"目录"不是"可调用"。
+  // 端点 /v1/models 列 84 个, 其中一批 410 Gone(已到 EOL)、一批 404 "Not found for account"
+  // (模型在目录里, 但本账号没有该函数权限)。上游 freellm 这轮只给 3 个 id, 且恰好全是坏的
+  // (glm-5.1 / glm-5.2 已下线、kimi-k2.6 本账号无权限) -> 全池体检失败 -> accountIssue
+  // =no_access -> 整家被踢出路由, 表现就是"NVIDIA 一个都用不了"。
+  // 下面 8 个是拿配置里的 Key 逐个发 /chat/completions 实测 200 且 content 非空的真实 id。
+  // ⚠ 必须 force: 同步合并是 `if (!hosts[h] || v.force)`, 这个 host 已被 freellm 认领,
+  //   不加 force 手工条目会被整个跳过, 下一轮同步又把那 3 个坏 id 写回来。
+  // ⚠ openFree 仍会被 OPEN_FREE_DENY 强制置 false(该端点 /v1/models 无 pricing 字段, 判不出收费),
+  //   保持封闭名单语义: 只放行这里列出的 id, 绝不退回"可见即免费"。
+  // 封闭名单：官网 build.nvidia.com 的 Free Endpoint 标签是免费证据，但那 45 条是「目录」，
+  // 混着非聊天端点、preview-only 和账号未开通的条目；这里只收逐条真请求 200 且能对话的 id。
+  // force 防止 freellm 源把 3 个已失效 id 写回来（2026-11-08 事故）。
+  'integrate.api.nvidia.com': {
+    source: 'NVIDIA NIM', force: true, openFree: false,
+    models: [
+      'nvidia/nemotron-3.5-bolt-e4b',
+      'nvidia/nemotron-3-ultra-550b-a55b',
+      'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning',
+      'nvidia/nemotron-3.5-super-vl-120b-a12b',
+      'nvidia/nemotron-3.5-lightning-30b-a3b',
+      'minimaxai/minimax-m3.1-flash',
+      'poolside/laguna-xs-2.1',
+      'meta/muse-glimmer-30b',
+      'stepfun-ai/step-5-preview',
+      'meta/llama-3.2-90b-vision-instruct',
+    ],
+  },
   // AMD 端点元数据实测: output=["ocr"] 的 MinerU 会被 NON_CHAT_RE 排除; 聊天模型靠 openFree 视野放行
   'developer.amd.com.cn': { source: 'AMD Radeon Cloud', models: ['DeepSeek-V4-Flash', 'DeepSeek-V4-Flash-Vision-Exp', 'MiniCPM5-2B', 'Qwen3.8-Flash-Next'], openFree: true },
   // Cerebras: 2026-07-21 起取消永久免费档(改 $5 一次性试用金, 需绑支付方式) -> 转封闭名单口径,
@@ -1809,6 +1836,9 @@ const MODEL_KIND_RULES = [
   ['音乐生成', /musicgen|audiogen|lyria|music|audio/i],
   ['图像/视频生成', /image|stable-diffusion|sdxl|flux|dall-?e|imagen|veo|sora|upscal|diffusion/i],
   ['OCR/文档解析', /ocr|mineru|vision-encoder/i],
+  // 2026-11-08: nvidia/riva-translate-4b-instruct-v2 官网标 Free Endpoint、/chat/completions 也回 200,
+  // 但中文提问被直译成英文 —— 是翻译端点不是聊天助手, 放进池子会静默把请求正文翻译一遍。
+  ['翻译端点', /translate|translation/i],
 ]
 const NON_CHAT_RE = new RegExp(MODEL_KIND_RULES.map(([, re]) => re.source).join('|'), 'i')
 
@@ -5070,11 +5100,59 @@ function toolCallAccumulator() {
   }
 }
 
+// tool_result 的 content 可能是字符串, 也可能是 [{type:'text',text}, {type:'image',...}] 数组。
+// OpenAI 的 role:"tool" 只吃文本 —— 图片降级成占位符, 而不是把数组原样塞进去(那会被上游 400)。
+function toolResultText(c) {
+  if (c == null) return ''
+  if (typeof c === 'string') return c
+  // Gemini 的 functionResponse.response 是个对象({result: ...}), 直接 String() 会变成 "[object Object]"
+  if (!Array.isArray(c)) return typeof c === 'object' ? JSON.stringify(c) : String(c)
+  return c.map((b) => {
+    if (!b || typeof b !== 'object') return ''
+    if (b.text) return b.text
+    if (b.type === 'image' || b.image_url || b.inlineData || b.inline_data) return '[图片]'
+    return ''
+  }).join('')
+}
+
 function anthropicToOpenAI(body) {
   const messages = []
   const sys = body.system ? blocksText(Array.isArray(body.system) ? body.system.map((b) => ({ text: b.text })) : body.system) : ''
   if (sys) messages.push({ role: 'system', content: sys })
-  for (const m of (body.messages || [])) messages.push({ role: m.role === 'assistant' ? 'assistant' : 'user', content: blocksToOpenAIContent(m.content) })
+  // ⚠ 2026-12-01 修: 这里原来是一行 map —— 把每条消息都当纯内容转, 于是 **tool_use / tool_result
+  //   两个块被整个丢掉**(blocksToOpenAIContent 只认 text / image)。后果是 Claude Code 这类客户端
+  //   的多轮工具调用直接崩: 第一轮模型返回 tool_use → 客户端执行 → 第二轮带 tool_result 回来,
+  //   我们转给上游的却是「assistant 一句空话 + user 一句空话」, 模型完全不知道工具调过什么、返回了什么。
+  //   OpenAI 形态对这两者各有硬性要求, 不能塞进普通 content:
+  //     · tool_use   -> assistant.tool_calls[] (且 content 可以是 null)
+  //     · tool_result -> **独立的 role:"tool" 消息**, 带 tool_call_id, 且必须紧跟对应的 assistant
+  //   Anthropic 的一条 user 消息里可以混着 tool_result 与普通文本, 所以要拆成多条 —— 不能再 map。
+  for (const m of (body.messages || [])) {
+    const role = m.role === 'assistant' ? 'assistant' : 'user'
+    if (!Array.isArray(m.content)) { messages.push({ role, content: blocksToOpenAIContent(m.content) }); continue }
+    if (role === 'assistant') {
+      const calls = []
+      const rest = []
+      for (const b of m.content) {
+        if (b && b.type === 'tool_use') {
+          calls.push({ id: b.id || ('call_' + crypto.randomBytes(4).toString('hex')), type: 'function', function: { name: b.name, arguments: JSON.stringify(b.input == null ? {} : b.input) } })
+        } else rest.push(b)
+      }
+      const msg = { role: 'assistant', content: blocksToOpenAIContent(rest) }
+      if (calls.length) { msg.tool_calls = calls; if (!msg.content) msg.content = null }
+      messages.push(msg)
+    } else {
+      // tool_result 必须**先**输出: 它回应的是上一条 assistant 的 tool_calls, 顺序错了上游会拒。
+      const results = []
+      const rest = []
+      for (const b of m.content) { if (b && b.type === 'tool_result') results.push(b); else rest.push(b) }
+      for (const r of results) messages.push({ role: 'tool', tool_call_id: r.tool_use_id, content: toolResultText(r.content) })
+      const c = blocksToOpenAIContent(rest)
+      const hasText = typeof c === 'string' ? !!c.trim() : (Array.isArray(c) && c.length > 0)
+      // 只有 tool_result 的 user 消息不该再补一条空 user —— 空 content 会被部分上游判 400。
+      if (hasText || !results.length) messages.push({ role: 'user', content: c })
+    }
+  }
   const out = { model: body.model || 'auto', messages, stream: !!body.stream }
   if (body.max_tokens) out.max_tokens = body.max_tokens
   if (body.temperature != null) out.temperature = body.temperature
@@ -5323,7 +5401,41 @@ function geminiToOpenAI(body, model) {
   const messages = []
   const si = body.systemInstruction || body.system_instruction
   if (si) { const t = si.parts ? blocksText(si.parts.map((p) => ({ text: p.text }))) : (si.text || ''); if (t) messages.push({ role: 'system', content: t }) }
-  for (const c of (body.contents || [])) messages.push({ role: c.role === 'model' ? 'assistant' : 'user', content: c.parts ? blocksToOpenAIContent(c.parts) : '' })
+  // ⚠ 2026-12-01 修: 原来一行 map 把 contents 全当纯内容转, **functionCall / functionResponse
+  //   被整个丢掉**(blocksToOpenAIContent 只认 text / image) —— 与 Anthropic 的 tool_use/tool_result
+  //   是同一个错误的两份。Gemini CLI 的多轮函数调用会崩在"模型看不到上次函数返回了什么"。
+  //   额外一层麻烦: Gemini 用 **name** 关联调用与响应, 没有 call id, 所以转 role:"tool" 时
+  //   必须从前面那条 model 消息里回填对应的 tool_call_id(同名匹配; 找不到就现造一个,
+  //   至少不让整条消息丢掉)。
+  let pendingCalls = new Map()   // name -> tool_call_id（来自最近一条 model 消息）
+  for (const c of (body.contents || [])) {
+    const parts = Array.isArray(c.parts) ? c.parts : []
+    if (c.role === 'model') {
+      const calls = [], rest = []
+      pendingCalls = new Map()
+      for (const p of parts) {
+        if (p && p.functionCall) {
+          const id = 'call_' + crypto.randomBytes(4).toString('hex')
+          const name = String(p.functionCall.name || '')
+          pendingCalls.set(name, id)
+          calls.push({ id, type: 'function', function: { name, arguments: JSON.stringify(p.functionCall.args == null ? {} : p.functionCall.args) } })
+        } else rest.push(p)
+      }
+      const msg = { role: 'assistant', content: blocksToOpenAIContent(rest) }
+      if (calls.length) { msg.tool_calls = calls; if (!msg.content) msg.content = null }
+      messages.push(msg)
+    } else {
+      const results = [], rest = []
+      for (const p of parts) { if (p && p.functionResponse) results.push(p.functionResponse); else rest.push(p) }
+      for (const fr of results) {
+        const id = pendingCalls.get(String(fr.name || '')) || ('call_' + crypto.randomBytes(4).toString('hex'))
+        messages.push({ role: 'tool', tool_call_id: id, content: toolResultText(fr.response) })
+      }
+      const cc = blocksToOpenAIContent(rest)
+      const hasText = typeof cc === 'string' ? !!cc.trim() : (Array.isArray(cc) && cc.length > 0)
+      if (hasText || !results.length) messages.push({ role: 'user', content: cc })
+    }
+  }
   const gc = body.generationConfig || body.generation_config || {}
   const out = { model: model || body.model || 'auto', messages, stream: false }
   const mt = gc.maxOutputTokens ?? gc.max_output_tokens; if (mt) out.max_tokens = mt
@@ -5341,6 +5453,11 @@ function openAIToGemini(obj) {
   const text = (ch.message && ch.message.content) || ''
   const u = obj.usage || {}
   const parts = []
+  // 思考内容（2026-12-01 加）: 上游的 reasoning_content 以前只用于"防空回答"判定、不转发。
+  // Gemini 有专门的 `thought:true` part —— 客户端能单独展示思考过程, 不会混进正文。
+  // 放在 text **之前**: 先思考再回答, 顺序反了客户端会显示成"答完才想"。
+  const reasoning = (ch.message && (ch.message.reasoning_content || ch.message.reasoning)) || ''
+  if (reasoning) parts.push({ text: String(reasoning), thought: true })
   if (text) parts.push({ text })
   // Gemini 把工具调用放在 parts 里的 functionCall
   for (const c of openAIToolCalls(obj)) parts.push({ functionCall: { name: c.name, args: c.input } })
@@ -5370,6 +5487,10 @@ function pipeOpenAISSEasGemini(up, res) {
             const delta = j.choices && j.choices[0] && j.choices[0].delta
             if (delta) acc.feed(delta)
             const d = delta && delta.content
+            // 思考增量（2026-12-01 加）: 单独成一条 thought part, 不与正文混在一起 ——
+            // 混在一起客户端会把"思考"当成回答渲染出来。
+            const dr = delta && (delta.reasoning_content || delta.reasoning)
+            if (dr) res.write(`data: ${JSON.stringify({ candidates: [{ content: { role: 'model', parts: [{ text: String(dr), thought: true }] } }] })}\n\n`)
             if (d) { res.write(`data: ${JSON.stringify({ candidates: [{ content: { role: 'model', parts: [{ text: d }] } }] })}\n\n`); outTokens += Math.ceil(d.length / 4) }
           } catch {}
         }
@@ -5388,7 +5509,34 @@ function ollamaToOpenAI(body, kind) {
     if (body.system) messages.push({ role: 'system', content: body.system })
     messages.push({ role: 'user', content: body.prompt || '' })
   } else {
-    for (const m of (body.messages || [])) messages.push({ role: m.role === 'assistant' ? 'assistant' : (m.role === 'system' ? 'system' : 'user'), content: typeof m.content === 'string' ? m.content : '' })
+    // ⚠ 2026-12-01 修: 原来一行三元把非 assistant/system 的角色全压成 'user', 于是
+    //   **role:"tool" 被降级成普通用户消息**, assistant 的 tool_calls 被丢掉, 数组形态的
+    //   content 变成空串。这是 Anthropic / Gemini 那两处同一个错误的第四份 ——
+    //   Open WebUI 这类 Ollama 客户端的多轮工具调用会崩在"模型看不到工具结果"上。
+    //   Ollama 与 OpenAI 的两处差异必须就地抹平:
+    //     · tool_calls[].function.arguments 是**对象**, OpenAI 要字符串 -> JSON.stringify
+    //     · 工具结果用 tool_name 关联(没有 id) -> 按名字回填 tool_call_id
+    let pendingCalls = new Map()   // name -> tool_call_id（来自最近一条 assistant 消息）
+    for (const m of (body.messages || [])) {
+      const role = m.role === 'assistant' ? 'assistant' : m.role === 'system' ? 'system' : m.role === 'tool' ? 'tool' : 'user'
+      if (role === 'tool') {
+        const id = pendingCalls.get(String(m.tool_name || '')) || ('call_' + crypto.randomBytes(4).toString('hex'))
+        messages.push({ role: 'tool', tool_call_id: id, content: typeof m.content === 'string' ? m.content : toolResultText(m.content) })
+        continue
+      }
+      const msg = { role, content: typeof m.content === 'string' ? m.content : blocksToOpenAIContent(m.content) }
+      if (role === 'assistant' && Array.isArray(m.tool_calls) && m.tool_calls.length) {
+        pendingCalls = new Map()
+        msg.tool_calls = m.tool_calls.map((c) => {
+          const fn = (c && c.function) || {}
+          const id = (c && c.id) || ('call_' + crypto.randomBytes(4).toString('hex'))
+          pendingCalls.set(String(fn.name || ''), id)
+          return { id, type: 'function', function: { name: fn.name || '', arguments: typeof fn.arguments === 'string' ? fn.arguments : JSON.stringify(fn.arguments == null ? {} : fn.arguments) } }
+        })
+        if (!msg.content) msg.content = null
+      }
+      messages.push(msg)
+    }
   }
   const out = { model: body.model || 'auto', messages, stream: body.stream !== false }
   const o = body.options || {}
@@ -5409,6 +5557,10 @@ function openAIToOllama(obj, model, kind) {
   // Ollama 用的是 OpenAI 形态的 tool_calls, 直接透传原始数组即可(/api/generate 无消息结构, 不支持工具)
   const rawCalls = (ch.message && Array.isArray(ch.message.tool_calls)) ? ch.message.tool_calls : []
   const msg = { role: 'assistant', content: text }
+  // 思考内容（2026-12-01 加）: Ollama 0.6+ 的 message 支持 thinking 字段, 客户端可单独展示。
+  // 只在 chat 形态下加(/api/generate 的响应只有 response 字符串, 没有地方放它)。
+  const reasoning = (ch.message && (ch.message.reasoning_content || ch.message.reasoning)) || ''
+  if (reasoning) msg.thinking = String(reasoning)
   if (rawCalls.length) msg.tool_calls = rawCalls
   return kind === 'generate' ? { ...base, response: text } : { ...base, message: msg }
 }
@@ -5436,6 +5588,10 @@ function pipeOpenAISSEasOllama(up, res, model, kind) {
             const delta = choice && choice.delta
             if (delta) acc.feed(delta)
             const d = delta && delta.content
+            // 思考增量（2026-12-01 加）: Ollama 用 message.thinking 承载, content 留空 ——
+            // 塞进 content 会让客户端把思考当成回答。
+            const dr = delta && (delta.reasoning_content || delta.reasoning)
+            if (dr) emit(kind === 'generate' ? { model, created_at: new Date().toISOString(), response: '', thinking: String(dr), done: false } : { model, created_at: new Date().toISOString(), message: { role: 'assistant', content: '', thinking: String(dr) }, done: false })
             if (d) { emit(kind === 'generate' ? { model, created_at: new Date().toISOString(), response: d, done: false } : { model, created_at: new Date().toISOString(), message: { role: 'assistant', content: d }, done: false }); outTokens += Math.ceil(d.length / 4) }
           } catch {}
         }
@@ -5528,6 +5684,16 @@ function setSourceHeaders(res, r) {
     // 这次的结果是**复用**了一个同时在飞的相同请求（没有真的打上游）—— 排查"为什么配额消耗比
     // 请求数少"时, 这个头是唯一能解释的入口。
     if (r.coalesced) res.setHeader('x-xiaoji-coalesced', '1')
+    // 回退链的**明细**（2026-12-01 加）: `x-xiaoji-attempts` 只给个数, 用户看到"回退过 2 次"
+    // 却不知道是哪两家、为什么挂 —— 明细本来只在 usage_log 里, 要事后用 request id 反查。
+    // 这里把前 3 条直接放进响应头, 让"这次为什么慢"当场可见。
+    // ⚠ HTTP 头只能是 ASCII, 而这些原因是中文 —— 必须 encodeURIComponent, 客户端/人
+    //   用 decodeURIComponent 还原。完整明细仍以 usage_log 为准(这里刻意只放前 3 条、每条 80 字)。
+    // ⚠ 截断要在 encode **之前**: 先 encode 再截会把多字节字符切成非法序列, 解出来是乱码。
+    if (Array.isArray(r.trail) && r.trail.length) {
+      const t = r.trail.slice(0, 3).map((s) => encodeURIComponent(String(s).slice(0, 80))).join(',')
+      if (t) res.setHeader('x-xiaoji-trail', t)
+    }
   } catch {}
 }
 function hookClientAbort(res, up, pname, model, ctx) {
@@ -6175,7 +6341,7 @@ async function attemptChain(model, payload, ctx) {
     // 不参与任何路由判断 —— 与 ctx 同一条原则: 记录与决策解耦。
     // compacted: 本次是否为了塞进模型窗口裁过历史。交给 setSourceHeaders 下发成响应头 ——
     // 用户看到"模型怎么忘了我前面说的", 得能在响应里找到原因, 而不是去猜。
-    return { up: r.up, provider: r.provider, model: r.model, chain, target, alias: target !== model ? model : null, group: grp ? target : null, attempts: attempts.length, compacted: compactInfo }
+    return { up: r.up, provider: r.provider, model: r.model, chain, target, alias: target !== model ? model : null, group: grp ? target : null, attempts: attempts.length, trail: attempts, compacted: compactInfo }
   }
 
   // 本轮全败。第 1 轮先问一句"再等几秒有没有意义"(见 retryWaitMs 的四道闸门);
@@ -6442,6 +6608,32 @@ async function handleAdmin(req, res, url, bodyStr) {
       authMode: effectiveAuthMode(),
       authTokenMisconfigured: !!(CFG.auth && CFG.auth.mode === 'token' && effectiveAuthMode() !== 'token'),
       maxConcurrent: Number(CFG.maxConcurrent) || 0,
+      // 防扣费的成绩单（2026-12-01 加）。为什么值得占一个字段：这是本项目**唯一一项竞品给不出的数字**
+      // —— 它们靠"目录说了算"，我们是靠实测把不该进池的模型挡在外面。但"没扣钱"这件事用户看不见，
+      // 沉默的优势等于没有优势。这里把它变成一个可以摆在首屏的数。
+      // 口径（只读内存，零 I/O）：quarantined = 被判"不免费/失效"隔离出池的模型数；
+      // blocked = 实测撞到计费/下架而拉黑的模型数（每日复审会自己解除）；recent7d = 近 7 天新增。
+      guard: (() => {
+        let quarantined = 0, blocked = 0, recent7d = 0
+        const since = Date.now() - 7 * 86400000
+        for (const p of CFG.providers) {
+          for (const v of Object.values(p.quarantine || {})) {
+            quarantined++
+            const at = v && v.at ? new Date(v.at).getTime() : 0
+            if (at >= since) recent7d++
+          }
+          for (const v of Object.values(p.blocked || {})) {
+            blocked++
+            const at = v && v.at ? new Date(v.at).getTime() : 0
+            if (at >= since) recent7d++
+          }
+        }
+        // inPool: 池里现在真正能跑的模型数（与 /v1/models 同口径）。
+        // 用途是"拦截数为 0 时也能说句实话"—— 刚装好的用户没有隔离记录, 但池子已经验过一遍了,
+        // 显示"0 个被拦"等于什么都没说, 显示"N 个全部通过校验"才是有意义的承诺。
+        const inPool = CFG.providers.filter((p) => p.enabled !== false).reduce((n, p) => n + providerModels(p).length, 0)
+        return { quarantined, blocked, total: quarantined + blocked, recent7d, inPool }
+      })(),
       ruleset: {
         ...RULESET,
         whitelist: (() => {
@@ -7516,6 +7708,18 @@ const server = http.createServer(async (req, res) => {
       }
       if (w && (w.degradedSources || []).length) issues.push(`白名单数据源降级: ${w.degradedSources.join('、')}`)
       if (w && (w.droppedHosts || []).length) issues.push(`本轮白名单较上轮少 ${w.droppedHosts.length} 家`)
+      // 池子里还有没有能跑的模型 —— 2026-12-01 加。深检早就判了 `enabled.length === 0`,
+      // 但那要真打上游, .bat 开关与客户端判活用不上; 而这一条**纯读内存**, 零 I/O。
+      // 漏了它的后果很具体: 把 10 家全停用(或模型全关掉/全被拉黑)后, /healthz 依然 ok:true,
+      // 客户端以为能干活, 每个请求都失败 —— 正是 P3 要区分的"活着"与"干得了活"。
+      // ⚠ 仍然只追加 issues, 不改 ok/alive: 浅检的契约是"只答进程在不在监听"。
+      //   要让 ok 变 false, 守护(guard.cjs 只看状态码)会把"活着但没模型"误判成"死了"而反复重启。
+      {
+        const on = CFG.providers.filter((p) => p.enabled !== false)
+        const usable = on.reduce((n, p) => n + providerModels(p).length, 0)
+        if (!on.length) issues.push('所有供应商都已停用 —— 网关活着但接不了活（在仪表盘重新启用）')
+        else if (!usable) issues.push(`启用的 ${on.length} 家供应商里没有任何可用模型 —— 模型全部被关闭或拉黑`)
+      }
       return json(res, 200, { ...base, issues })
     }
     const needProxy = enabled.some((p) => p.needs_proxy) && !!CFG.proxy
@@ -7615,7 +7819,12 @@ const server = http.createServer(async (req, res) => {
   if (url.pathname === '/api/tags' && req.method === 'GET') {
     if (!authedAny(req, url)) return json(res, 401, { error: '无效的网关 Key' })
     const models = [{ model: 'auto' }]
-    for (const p of CFG.providers) for (const m of providerModels(p)) models.push({ model: `${p.name}/${m}` })
+    // 口径与 /v1/models 一致: 停用的供应商整家不出现(2026-12-01, 同一个漏判的另一半 ——
+    // 上一轮只修了 /v1/models, 用 Ollama 客户端的用户仍会看到停用那家的模型)。
+    for (const p of CFG.providers) {
+      if (p.enabled === false) continue
+      for (const m of providerModels(p)) models.push({ model: `${p.name}/${m}` })
+    }
     return json(res, 200, { models })
   }
   if ((url.pathname === '/api/chat' || url.pathname === '/api/generate') && req.method === 'POST') return serveWithSlot(req, res, () => serveNative(req, res, url, 'ollama', url.pathname === '/api/generate' ? 'generate' : 'chat'))
@@ -7683,6 +7892,15 @@ const server = http.createServer(async (req, res) => {
     // x_group 是自定义字段(非 OpenAI 规范), 认它的客户端能显示"这个组包含哪些模型"。
     for (const [k, v] of Object.entries(CFG.groups || {})) data.push({ id: k, object: 'model', owned_by: 'xiaoji-group', x_group: v })
     for (const p of CFG.providers) {
+      // 停用的供应商整家不进列表 —— 口径必须与路由一致(见 pickChain 的
+      // `CFG.providers.filter(p => p.enabled !== false)`)。2026-12-01 修:
+      // 这里原来只看 providerModels()(它只过滤模型级的 blocked/quarantine/disabledModels),
+      // 于是用户把整家停用后, 它家的模型**依然留在客户端下拉里**, 而路由永远不会选它 ——
+      // 用户选中 -> 每次都被跳过换家, 体感是"这家的模型全坏了", 实际是"停了就是停了"。
+      // ⚠ 刻意**不**过滤 accountIssueActive(): 它是 12h TTL 的临时认知(Key 无权限/路径错),
+      //   路由会自动跳过它并换家, 客户端选中也不会真失败; 而过滤它会让人看不到问题家的存在,
+      //   也不利于"上游一恢复就该被看见"。停用是用户意愿, 账号问题是临时状态, 两者不能同处理。
+      if (p.enabled === false) continue
       for (const m of providerModels(p)) {
         // x_tools: 该模型**明确不支持** function calling 时才带(判据来自实测学习, 见 modelSupportsTools)。
         // 刻意不给支持的模型标 x_tools:true —— 那会被读成"官方保证", 而我们的依据只是"还没撞到它拒收"。

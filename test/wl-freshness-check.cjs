@@ -70,7 +70,12 @@ for (const s of WHITELIST_SOURCES) {
     const ver = process.env.FAKE_VER || 'v1'
     const mode = process.env.FAKE_MODE || 'ok'
     if (mode === '304') return { notModified: true, cond: { etag: 'e-' + ver } }
-    const body = JSON.stringify({ ver, hosts: { ['fake-' + s.id + '.example.com']: { source: 'F' + ver, models: ['m1'] } } })
+    const stubHosts = { ['fake-' + s.id + '.example.com']: { source: 'F' + ver, models: ['m1'] } }
+    // [E2E 补丁] 让桩源**也认领** NVIDIA, 并写回 freellm 给过的 3 个坏 id + openFree:true。
+    // 这是 force 守卫的反断言前提: 上游不认领时 !hosts[h] 恒为 true, 就算删掉 force
+    // 手工名单也会生效, 断言就成了永远不执行的假绿闸门(2026-11-07 publish-rules 的教训)。
+    stubHosts['integrate.api.nvidia.com'] = { source: 'F' + ver, openFree: true, models: ['moonshotai/kimi-k2.6', 'z-ai/glm-5.1', 'z-ai/glm-5.2'] }
+    const body = JSON.stringify({ ver, hosts: stubHosts })
     return { date: '', live: true, cond: { etag: 'e-' + ver }, hash: textHash(body), hosts: JSON.parse(body).hosts }
   }
 }
@@ -106,6 +111,99 @@ function runOnce(env, waitRe, maxMs = 25000) {
 function readWl() { return JSON.parse(fs.readFileSync(WL, 'utf8')) }
 const fakeHosts = (wl) => Object.entries(wl.hosts || {}).filter(([h]) => h.startsWith('fake-'))
 
+// ── 2026-11-08 NVIDIA 事故回归守卫 ──
+// 事故: 上游 freellm 认领了 integrate.api.nvidia.com 却只给 3 个坏 id(1 个 404 账号无权限、
+// 2 个 410 已 EOL), 手工订正的 8 个实测 id 因为没写 force 被同步整条跳过 ->
+// 全池体检失败 -> accountIssue=no_access -> 整家厂商像"消失"。
+// 守卫要点: 桩源会故意把坏 id 写回来, 因此「上游认领」这个前提必须被断言,
+// 否则 force 被删时 !hosts[h] 恒真, 断言照样绿 —— 那就是假绿闸门。
+const NV_HOST = 'integrate.api.nvidia.com'
+const NV_BAD_IDS = ['moonshotai/kimi-k2.6', 'z-ai/glm-5.1', 'z-ai/glm-5.2']
+// 不硬编码 8 个 id: 直接读 server.mjs 的 MANUAL_WHITELIST 条目比对。
+// 将来名单增删模型时断言自动跟随, 但 force 被删依然会红(落盘会变成上游那 3 个坏 id)。
+function srcNvModels() {
+  const src = fs.readFileSync(path.join(ROOT, 'server.mjs'), 'utf8')
+  const at = src.indexOf("'" + NV_HOST + "': {")
+  if (at < 0) throw new Error('MANUAL_WHITELIST 里找不到 NVIDIA 条目')
+  const end = src.indexOf('\n  },', at)
+  if (end < 0) throw new Error('NVIDIA 条目结束锚点变了, 守卫需要更新')
+  const m = src.slice(at, end).match(/models:\s*\[([\s\S]*?)\]/)
+  if (!m) throw new Error('NVIDIA 条目里找不到 models 数组')
+  return [...m[1].matchAll(/'([^']+)'/g)].map((x) => x[1])
+}
+function checkNv(label, wl) {
+  const ent = (wl.hosts || {})[NV_HOST]
+  const want = srcNvModels().slice().sort()
+  const srcs = (wl.hostSources || {})[NV_HOST] || []
+  ok(srcs.length >= 1,
+    label + '｜反断言前提：桩源确实认领了 NVIDIA host（否则删掉 force 也测不出来）',
+    JSON.stringify(srcs))
+  ok(!!ent && Array.isArray(ent.models), label + '｜NVIDIA host 在重建后的正式名单里', JSON.stringify(ent))
+  ok(!!ent && JSON.stringify([...ent.models].sort()) === JSON.stringify(want),
+    label + '｜完整重建后仍是手工订正的 ' + want.length + ' 个 id（force 生效，没被上游写回）',
+    ent ? JSON.stringify(ent.models) : 'no entry')
+  ok(!!ent && ent.openFree === false,
+    label + '｜OPEN_FREE_DENY 落盘把 openFree 修成 false（无 pricing 端点不能「可见即免费」）',
+    ent && JSON.stringify(ent.openFree))
+  ok(!!ent && NV_BAD_IDS.every((b) => !ent.models.includes(b)),
+    label + '｜3 个已失效 id（404/410）没有复活',
+    ent && JSON.stringify(ent.models))
+}
+
+// ── 2026-11-08 官网 Free Endpoint 全池复测 verdict 守卫 ──
+// 官网目录 105 卡 / 5 页 / 45 个 Free Endpoint，逐条真请求后的结论（见 docs/free-detection.md）。
+// 免费证据看官网标签（不是第三方源有没有背书），但能不能进池还得过「能调通 + 是聊天」。
+// 这里把 verdict 钉住：漏收的 2 个不许再被删，挂起 / 非聊天 / 已失效的不许被塞回来 ——
+// 后者会让 sweepPool 超时 -> accountIssue=no_access -> 整家厂商被踢出路由。
+const NV_MUST = [
+  'stepfun-ai/step-5-preview',                 // 3/3 200，中文可答，带 reasoning_content
+  'meta/llama-3.2-90b-vision-instruct',       // 2/2 200，1.6~2.4s
+]
+const NV_MUST_NOT = [
+  ...NV_BAD_IDS,                                            // freellm 旧坏 id：404 无权限 / 410 EOL
+  'mistralai/mistral-large-4-1t-a52b',                    // ↓ 6 个：30s 并发 / 90s 串行都 0 字节挂起
+  'deepseek-ai/deepseek-v4.1-flash',
+  'z-ai/glm-5.3-flash',
+  'nvidia/ising-calibration-1.5-31b',
+  'google/gemma-4-31b-it',
+  'openai/gpt-oss-20b',
+  'moonshotai/kimi-k3.1-pro',                             // playground 预览，API 未开放
+  'nvidia/ising-calibration-1-35b-a3b',                   // 410 EOL
+  'nvidia/riva-translate-4b-instruct-v2',                 // 200 但中文提问被直译，不是聊天
+  'meta/llama-guard-4-12b',                               // 安全审核分类器
+  'nvidia/llama-3.1-nemotron-safety-guard-8b-v3',
+  'google/diffusiongemma-26b-a4b-it',                     // 200 空正文 + 图像类型
+]
+function srcKindRules(srcText) {
+  const m = srcText.match(/const MODEL_KIND_RULES = \[([\s\S]*?)\n\]/)
+  if (!m) throw new Error('server.mjs 里找不到 MODEL_KIND_RULES')
+  return eval('[' + m[1].replace(/^\s*\/\/.*$/gm, '') + ']')
+}
+function nonChatRe(srcText) {
+  return new RegExp(srcKindRules(srcText).map(([, re]) => re.source).join('|'), 'i')
+}
+function checkNvVerdict() {
+  const have = srcNvModels()
+  ok(NV_MUST.every((x) => have.includes(x)),
+    '官网免费 + 真请求 200 的 2 个聊天模型在封闭名单里',
+    JSON.stringify(NV_MUST.filter((x) => !have.includes(x))))
+  ok(NV_MUST_NOT.every((x) => !have.includes(x)),
+    '挂起 / 非聊天 / 已失效 id 一个都不许进封闭名单',
+    JSON.stringify(NV_MUST_NOT.filter((x) => have.includes(x))))
+  ok(have.length === 10, '反断言前提：名单确实扩容到 10 个（判据不是空集恒真）', String(have.length))
+
+  const src = fs.readFileSync(path.join(ROOT, 'server.mjs'), 'utf8')
+  const re = nonChatRe(src)
+  ok(re.test('nvidia/riva-translate-4b-instruct-v2'),
+    '翻译端点被 MODEL_KIND_RULES 挡住（HTTP 200 不等于聊天助手）')
+  const broken = src.replace(/\s*\['翻译端点', \/translate\|translation\/i\],/, '\n')
+  ok(broken !== src && !nonChatRe(broken).test('nvidia/riva-translate-4b-instruct-v2'),
+    '⚠ 负向自检：删掉翻译规则后同一 id 必须不再被挡（证明断言真的依赖这条规则）',
+    broken === src ? '没匹配到翻译规则，守卫需要更新' : '')
+  ok(!re.test('stepfun-ai/step-5-preview') && !re.test('meta/llama-3.2-90b-vision-instruct'),
+    '反断言：新增的 2 个聊天模型没被类型闸门误伤')
+}
+
 async function main() {
   cleanSandbox()
   fs.mkdirSync(SB, { recursive: true })
@@ -119,6 +217,10 @@ async function main() {
 
   const W = /\[whitelist\].*(同步完成|源未变化)/
 
+  // 场景 0：官网 45 条全池复测的 verdict 是静态事实，先于同步场景断言（不依赖网关跑起来）
+  console.log('\n【0】官网 Free Endpoint 全池复测 verdict')
+  checkNvVerdict()
+
   // ══ 场景 1：首次同步（无缓存）══
   console.log('\n【1】首次同步（无缓存）')
   const r1 = await runOnce({ FAKE_VER: 'v1' }, W)
@@ -127,6 +229,7 @@ async function main() {
   const wl1 = readWl()
   ok(wl1.sourceHash && Object.keys(wl1.sourceHash).length === 3, '正文指纹已落盘（sourceHash，三个源）', JSON.stringify(wl1.sourceHash))
   ok(wl1.sourceCond && Object.keys(wl1.sourceCond).length === 3, '条件请求凭据已落盘（sourceCond）', JSON.stringify(wl1.sourceCond))
+  checkNv('首次重建', wl1)
   const hosts1 = JSON.stringify(wl1.hosts)
 
   // ══ 场景 2：上游回 304 ══
@@ -153,6 +256,24 @@ async function main() {
   const fh = fakeHosts(readWl())
   ok(fh.length === 3 && fh.every(([, v]) => v.source === 'Fv2'), '重建后名单确实换成了 v2 的内容', JSON.stringify(fh.map(([h, v]) => h + '=' + v.source)))
   ok(readWl().sourceHash && Object.values(readWl().sourceHash).length === 3, '指纹跟着更新（下一轮才能继续判"没变"）')
+  checkNv('源内容变化后的重建', readWl())
+
+  // ══ 场景 5：负向自检 —— 去掉 force 后，上游的 3 个坏 id 必须真的写回来 ══
+  // 证明上面那组断言不是「永远绿」：删掉 force 若断言仍绿，说明守卫根本没在守。
+  console.log('\n【5】负向自检：临时去掉 force')
+  const SB_SERVER = path.join(SB, 'server.mjs')
+  const orig = fs.readFileSync(SB_SERVER, 'utf8')
+  const noForce = orig.replace("source: 'NVIDIA NIM', force: true, openFree: false,", "source: 'NVIDIA NIM', openFree: false,")
+  ok(noForce !== orig, '负向自检前提：沙箱源码里确实找到了 NVIDIA 的 force 标记')
+  fs.writeFileSync(SB_SERVER, noForce)
+  await sleep(400)
+  const r5 = await runOnce({ FAKE_VER: 'v3' }, W)
+  fs.writeFileSync(SB_SERVER, orig)   // 还原沙箱源码，别把坏版本留到下一轮
+  ok(/同步完成/.test(r5.log) && !/源未变化/.test(r5.log), '去掉 force 后仍走完整重建', r5.log.slice(-400))
+  const nv5 = (readWl().hosts || {})[NV_HOST]
+  ok(!!nv5 && NV_BAD_IDS.every((b) => nv5.models.includes(b)),
+    '去掉 force → 上游 3 个坏 id 真的写回名单（守卫会变红，不是假绿）',
+    nv5 && JSON.stringify(nv5.models))
 
   console.log(`\n  ${pass} 通过 / ${fail} 失败`)
   process.exit(fail ? 1 : 0)

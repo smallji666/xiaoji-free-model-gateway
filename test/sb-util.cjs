@@ -190,10 +190,16 @@ function cleanTestArtifacts() {
   //   手动 `fs.rmdirSync` 却一次成功 → 说明是清理当轮的瞬时失败）。
   //   后果不大（空目录 0 字节、git 也不跟踪），但会让 `ls -d test/sb-*` 出现幽灵目录，
   //   而本项目判"清理干净了没"恰恰是**看目录实际状态** —— 咽掉失败等于把判据本身弄脏。
-  //   失败后退到 rmSync(recursive) 兜一次：它不按 unlink 次数计数，不会触发 safe-delete 守卫。
+  //   ⚠ 2026-12-02 实测：这里原来还有一句 `fs.rmSync(d, {recursive:true,force:true})` 兜底，
+  //   本机安全守卫会拦下递归删除并让整个清理**静默挂死 4 分钟以上**（只能强制终止，
+  //   此时已经删了一半，目录留在中间态）。这正是项目红线上"删目录只用逐文件 unlink +
+  //   逐目录 rmdir"那条，脚本自己违反了。改成只重试 rmdirSync：sweepDeep 已经把文件删光，
+  //   空目录留着无害，绝不值得用一次递归删除去换。
   const rmdirRetry = (d) => {
-    try { fs.rmdirSync(d); return } catch {}
-    try { fs.rmSync(d, { recursive: true, force: true }) } catch {}
+    for (let i = 0; i < 3; i++) {
+      try { fs.rmdirSync(d); return true } catch {}
+    }
+    return false
   }
   const sweepDeep = (dir) => {
     if (!fs.existsSync(dir)) return

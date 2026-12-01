@@ -13,11 +13,11 @@
    **曾收录的 awesome-free-llm-apis 已于 2026-10-06 移除**：它自 2026-08-21 起停更（GitHub Action 停了），却仍把 `gemini-2.5-pro`（早已收费，靠 `DENY_FREE` 硬挡才没进池）和 5 个早已下架的 OpenRouter 模型当作免费。停更源的代价不是"少给了什么"，而是**持续给错的东西** —— 调用必 404 空转，还会误导人以为"这家还有免费档"。移除前实测对照：厂商数 26 → 26、候选 50 → 50，一家没少；唯一失去的是 75 个"源独有、无任何活源背书"的模型名，按"宁可漏判不可错判"不收。停更熔断（`SOURCE_STALE_DAYS`）就是为这件事设的第二道闸。
    **freellm 也不能照抄**（2026-09-19 逐行核对）：它的 PERMANENT_FREE 表里，判据其实藏在「速率限制」列——DeepSeek 标 `Dynamic`、xAI 标 `Credit-based`、阿里标 `Tiered by region`，这些只是"列在目录里"，不是免费档。所以**只收写明具体免费速率的条目**（`10 RPM` / `2 RPM (anonymous)` / `200 req/day (free tier)` 这类），且 `credit` / `dynamic` / `tiered` 等计费口径一律拒。另外它的「无需信用卡」列**不等于**我们的 `openFree`（后者语义是"免费 Key 只能看到免费模型"）—— LLM7 实测仍要 Key，所以 freellm 源一律不下 openFree 结论。
    **models.dev 是发现源、不是判定源**：它收录 222 家 provider，按 `cost 全 0` + 能输出文字能筛出不少陌生厂商，但实测会把「买套餐/token plan」（小米、阿里、MiniMax 的 Token Plan 端点）和可疑数据（某家标了 52 个"免费"含 claude-sonnet-4-6）误标成免费。所以**它只补"白名单里还没有的新厂商"，且写进 `candidates` 不进正式名单**（页面只报"候选 N 家未收录"）；已配置供应商和 `MANUAL_WHITELIST` 里的厂商一律不碰，从源头杜绝它污染已启用厂商的池子。等权威源也收录某家，下一轮它会自动转正。
-   **封闭名单厂商（智谱 / Mistral / Cohere / ModelScope / Cloudflare 等）：名单内=免费，名单外一律不进池**，哪怕名字再像免费的。任一源挂掉不影响其它源，全挂才沿用本地缓存。
-3. **开放视野厂商**（Groq / AMD / NVIDIA / Kilo / OVH 等）—— 免费 plan 的 Key 在 `/models` 里**根本看不到收费模型**，可见即免费。Cerebras（2026-07 取消永久免费档）与 LongCat（2026-06 取消每日免费额度）已核实移出本类，转封闭名单口径。
+   **封闭名单厂商（智谱 / Mistral / Cohere / ModelScope / Cloudflare / NVIDIA 等）：名单内=免费，名单外一律不进池**，哪怕名字再像免费的。任一源挂掉不影响其它源，全挂才沿用本地缓存。
+3. **开放视野厂商**（Groq / AMD / OVH 等）—— 免费 plan 的 Key 在 `/models` 里**根本看不到收费模型**，可见即免费。**NVIDIA / Kilo / LLM7 已移出本类**：2026-09-18 逐家实测，Kilo 的 379 个模型里 348 个定价 >0（聚合了上游全量，调用真扣费），NVIDIA 的 82 个与 LLM7 的 47 个**根本不带 `pricing` 字段** —— `metaIsFree` 只能返回 null，配上 `openFree` 就等于把"判不出收费"无条件判成免费，是静默扣费口子。这三家由 `OPEN_FREE_DENY` 在 `loadWhitelist()` 每次读取时、以及同步落盘前各强制一次 `openFree=false`，一律走封闭名单。Cerebras（2026-07 取消永久免费档）与 LongCat（2026-06 取消每日免费额度）也已核实移出本类，转封闭名单口径。
 4. **兜底启发式** —— 仅对预设外的自定义厂商生效，且只认模型名里明确的 `free` 字样，绝不按 flash/lite/8b 猜测。
 
-**force 覆盖机制**：`MANUAL_WHITELIST` 里带 `force: true` 的厂商（cerebras / longcat / empero / 商汤），每次同步时强制覆盖社区清单的错误标注 —— 教训来自 2026-09 cerebras 事件：社区源仍把它标为 openFree，差点让付费模型进池。
+**force 覆盖机制**：`MANUAL_WHITELIST` 里带 `force: true` 的厂商（cerebras / longcat / empero / 商汤 / **NVIDIA**），每次同步时强制覆盖社区清单的错误标注 —— 教训来自 2026-09 cerebras 事件：社区源仍把它标为 openFree，差点让付费模型进池。合并判据是 `if (!hosts[h] || v.force)`，所以**已被上游源认领的 host 必须带 `force`**，否则手工条目会被整条跳过：2026-11-08 就踩到一次，NVIDIA 被 freellm 认领、只给了 3 个坏 id（1 个 404 账号无权限、2 个 410 已 EOL），手工订正的那批实测 id（事故当时 8 个；2026-11-08 官网 Free Endpoint 全池复测后为 10 个，见下方长注）一直没生效，全池体检失败 → `accountIssue=no_access` → 整家厂商像"消失"。回归守卫在 `test/wl-freshness-check.cjs`：桩源会故意把那 3 个坏 id 写回来，完整重建后必须仍是手工订正的结果（数量从源码读取，不写死）。
 
 **名单巡检（每天一次）—— 不能源写什么就信什么**：上游源（包括 freellm）给的只是**声称**。已配置的厂商由 `sweepPool` 全池实测判定（那是真判定）；**没配 Key 的厂商没法证明"免费"，但可以证伪**，`patrolWhitelist()` 每天对它们打一次真实请求：
 
@@ -40,8 +40,51 @@
 
 另外两层通用防线：
 
-- **模型类型准入（文字对话专线）**：网关统一入口是 `/chat/completions`，所以**不是所有免费模型都该接**。`MODEL_KIND_RULES` 同时按模型名和上游 `output` / `output_modalities` 判别，自动排除嵌入/向量、重排检索、安全审核、语音生成与识别、音乐、OCR/文档解析、纯图像或视频生成；能看图但**输出文字**的多模态对话模型仍保留。被排除项不会进 auto，也会在目录里显示数量与类型明细，不是漏扫。
+- **模型类型准入（文字对话专线）**：网关统一入口是 `/chat/completions`，所以**不是所有免费模型都该接**。`MODEL_KIND_RULES` 同时按模型名和上游 `output` / `output_modalities` 判别，自动排除嵌入/向量、重排检索、安全审核、语音生成与识别、音乐、OCR/文档解析、翻译端点、纯图像或视频生成；能看图但**输出文字**的多模态对话模型仍保留。被排除项不会进 auto，也会在目录里显示数量与类型明细，不是漏扫。
 - **实测防线**：即使白名单误收，真实调用撞上 402/收费特征会**当场拉黑**该模型。
+
+> **官网 `Free Endpoint` 标签就是免费证据，但「免费」≠「网关能调」**（2026-11-08 NVIDIA 全池实测，口径修正）：
+> `build.nvidia.com` 目录 RSC 数据共 105 张卡片 / 5 页，其中 **45 个带 `Free Endpoint` 标签**，与页面显示的数字一致。
+> 这个标签比第三方源更权威 —— NVIDIA 的 `/v1/models` 84 个模型 **`pricing` 字段 0 个**，
+> `metaIsFree()` 只能返回 null，所以**不能拿「freellm 的 `BEGIN_BEST_MODELS` 没背书」反推它不免费**；
+> 封闭名单里每个 id 的免费依据就是官网标签，第三方源只负责补充，不负责否决。
+>
+> 但那是**产品目录**，不是**可调用清单**。45 条逐个真请求 `/v1/chat/completions` 后的分布：
+>
+> | 实测结果 | 条数 | 处理 |
+> |---|---:|---|
+> | `404 page not found`：API 侧没有这个 id（playground 预览 / 未开放程序化调用） | 23 | 不收 |
+> | 200 + 正文，通用文字对话 | 10 | **入池**（本次 8 → 10） |
+> | 200 但不是对话端点：翻译 1 + 安全审核 2 | 3 | 不收 |
+> | 挂起 0 字节（30s 并发 + 90s 串行各一轮，结果一致） | 6 | 不收 |
+> | 410 EOL / 404 端点类型错误 / 200 空正文 | 3 | 不收 |
+>
+> **三关判据**：① 官网有 `Free Endpoint`（免费证据）→ ② `/v1/models` 里能找到对应 id →
+> ③ 真请求 200、有正文、且回答像聊天而不是翻译/分类。三关都过才进封闭名单。
+> 反过来 **HTTP 200 也不等于能聊天**，更不等于不挂起；第三方源没列也不等于收费。
+>
+> 点名的几个为什么没进池：
+> - `moonshotai/kimi-k3_1-pro`（kimi 3.1）：官网有 `Free Endpoint` + `pg=chat`，但 `/v1/models` 里没有该 id，
+>   `/chat/completions` 返回 `404 page not found`；详情页官方声明
+>   "API access for this model is not available yet … preview and playground use only — no API key will authorize it"。
+>   **免费的是 playground，程序化 API 还没开放**。
+> - `deepseek-ai/deepseek-v4.1-flash`、`z-ai/glm-5.3-flash`：官网有免费标签，详情页也给了
+>   `/chat/completions` 的 OpenAPI 示例，但本账号实测 30s / 50s / 90s / 120s 多轮**全部 0 字节挂起**；
+>   同 Key 同代理同端点的对照组 1 秒内 200，所以不是代理或 Key 问题。另有
+>   `mistralai/mistral-large-4-1t-a52b`、`google/gemma-4-31b-it`、`openai/gpt-oss-20b`、
+>   `nvidia/ising-calibration-1.5-31b` 同样挂起。把这些塞进池子会让 `sweepPool` 超时 →
+>   `accountIssue=no_access` → **整家被踢出路由**（11-08 事故同源）。
+> - 200 但不收的：`nvidia/riva-translate-4b-instruct-v2` 把中文提问直译成英文（翻译端点，
+>   已加进 `MODEL_KIND_RULES`）；`meta/llama-guard-4-12b`、
+>   `nvidia/llama-3.1-nemotron-safety-guard-8b-v3` 是安全审核分类器（已被 `NON_CHAT_RE` 排除）；
+>   `google/diffusiongemma-26b-a4b-it` 200 但 `finish_reason=stop` 空正文，且命中图像类型闸门。
+>
+> 本次补入的 2 个真漏项：`stepfun-ai/step-5-preview`（免费标签、无 preview-only 禁止声明、
+> 3/3 200，中文能正常回答，带 `reasoning_content`；偶发 20s 慢响应交给 `isVerySlow` 软降权）与
+> `meta/llama-3.2-90b-vision-instruct`（免费标签 + `pg=chat`、2/2 200、1.6–2.4s）。
+> 池里原有 8 个在 45 条全池复测中**全部复现 200**，没有需要剔除的死 id。
+>
+> **推理模型的空 `content` 不是故障**：`meta/muse-glimmer-30b` 这类模型在 `max_tokens` 偏小时会把额度全花在 `reasoning_content` 上，返回 200 + `content:null` + `finish_reason=length`；给足 token（实测 2048）就正常出正文。`chatBodyProblem()` 刻意不判它失败（合法截断不该被误杀，否则会误伤所有主动设小 `max_tokens` 的请求）；auto 侧已有模型级 `modelLat` 速度评分与 `isVerySlow` 软降权，持续慢会自己沉底，不需要硬排除。客户端**显式点名**这类模型时记得给足 `max_tokens`。
 
 **自动隔离**：已接入的模型若本次扫描不在免费池 → 自动踢出路由（⏸ 显示），下次回归自动放回（自愈）。
 **错误分类拉黑**：按响应正文区分 转收费/已下架（拉黑，每天复审恢复）与 额度用完/过载（只冷却，绝不拉黑）。

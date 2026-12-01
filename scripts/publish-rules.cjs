@@ -3,8 +3,9 @@
 /*
  * publish-rules.cjs —— 发布闸门的**唯一判据来源**。
  *
- * 为什么单拎一个文件：密钥特征表原来在 check-secrets / sync-skill-dist / pack-skill 里各抄一份，
- * 三份判据必然漂（项目铁律：同一份源数据不能有两套过滤条件）。这里定义一次，其余 require 它。
+ * 为什么单拎一个文件：密钥特征表原来在 check-secrets / make-dist / sync-skill-dist / pack-skill
+ * 里各抄一份，四份判据必然漂（项目铁律：同一份源数据不能有两套过滤条件）。
+ * 2026-12-02 技能包链路移除后，消费者只剩 check-secrets 与 make-dist。这里定义一次，其余 require 它。
  *
  * ⚠ 用户名为什么必须**按路径上下文**匹配：
  *   开发机的系统用户名与本项目品牌名恰好同名（都是 `xiaoji`）。若照旧做裸词替换，
@@ -78,7 +79,7 @@ const SANITIZE = [
 //   正是最常见的动作，备份里同样是明文 Key。所以放宽成"config.json 及其任何后缀"。
 const FORBIDDEN_NAME = [
   /^config\.json(\..+)?$/i, /\.prev$/i, /\.corrupt\./i, /\.import-bak\./i,
-  /^gateway\.pid$/i, /^logs?$/i, /^metrics\.json/i, /^usage_log\.json/i,
+  /^gateway\.pid$/i, /^guard\.(off|pid|log)$/i, /^logs?$/i, /^metrics\.json/i, /^usage_log\.json/i,
   /^promo_state\.json/i, /^free_catalog\.json/i, /^server\.log/i,
 ]
 

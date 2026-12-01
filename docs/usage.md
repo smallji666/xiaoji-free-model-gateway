@@ -4,6 +4,15 @@
 
 ## 怎么打开 / 关闭
 
+### 便携版：双击 `start.vbs`
+
+便携包（`npm run portable` 产出）自带 `node\node.exe`，目标电脑**不需要装 Node**。
+双击 `start.vbs`：无黑框、后台起网关，等 `/healthz` 真通了再自动打开仪表盘；已经开着就直接开页面。
+40 秒还没起来会弹窗指出日志路径。要停止/看日志就双击同目录的 `start.bat` 走菜单。
+换电脑时整个文件夹拷走即可；`config.json` 里有明文 Key，别单独外发。
+
+### 源码版：双击 `小鸡开关.bat`
+
 双击项目目录里的 **`小鸡开关.bat`**：**网关直接隐藏启动**（后台运行，桌面不留窗口），提示窗口 5 秒后自动关闭。
 
 再双击一次进入控制菜单（网关已在运行时）：
@@ -11,7 +20,7 @@
 | 选项 | 作用 |
 |---|---|
 | `1` 启动网关 | 隐藏拉起网关（无窗口） |
-| `2` 停止网关 | 结束网关进程（按 8787 端口精确定位 PID） |
+| `2` 停止网关 | 结束网关进程（按 8787 端口精确定位 PID）；同时标记停用意图，装了存活守护也不会把它复活 |
 | `3` 重启网关 | 改完配置/更新代码后用 |
 | `4` 打开仪表盘 | 浏览器打开 http://localhost:8787 |
 | `5` 查看运行日志 | 记事本打开 `logs\xiaoji.log` |
@@ -33,6 +42,34 @@ node scripts\autostart.cjs uninstall   :: 卸掉
 - 启动前先探一次 `/healthz`，**已经活着就什么都不做**（不会重复启动撞端口）。
 - 语义是**登录后**启动，不是"开机就起、登录前可用"。本工具是本机自用网关，没有服务端语义，这个差别不影响使用。
 - 排查"开了自启怎么没起来"：看 `logs\autostart.log`。每次登录它会追加一行 `时间  alive=True/False`，**有这行 = 脚本跑了**，没有 = 脚本压根没被执行（多半是被安全软件拦了，或启动项文件被删）。
+
+### 存活守护（可选，默认关闭）
+
+开机自启只管**登录那一刻**。进程登录后中途退出（实测出现过 38 小时无人察觉）时由守护补上：每 30 秒探一次 `/healthz`，连续两轮不通才隐藏拉起网关；连续 3 次拉起仍不通就停手，不无限刷进程。
+
+```bat
+node scripts\guard.cjs install     :: 装上（下次登录生效），并清除此前的停用意图
+node scripts\guard.cjs start       :: 本次立刻在后台跑起来（仅已 install 时生效）
+node scripts\guard.cjs status      :: 装没装 / 跑没跑 / 停用意图在不在
+node scripts\guard.cjs stop        :: 临时停用守护（网关不动）
+node scripts\guard.cjs uninstall   :: 停用 + 移除登录自启
+```
+
+也可用 `npm run guard` / `guard:start` / `guard:status` / `guard:stop` / `guard:off`。
+
+**怎么关 —— 三档粒度，从轻到重：**
+
+| 想干什么 | 怎么做 | 结果 |
+|---|---|---|
+| 只是把网关停掉 | 双击 `小鸡开关.bat` 选 `[2]` | 先写 `guard.off`，再结束 8787 端口进程；守护看到停用意图立即退出，**不会把网关复活** |
+| 关掉守护、保留网关 | `node scripts/guard.cjs stop` | 只停用守护，网关继续跑 |
+| 连登录自启一起去掉 | `node scripts/guard.cjs uninstall` | 移除 `xiaoji-guard.vbs`，守护不再随登录启动；开机自启（`autostart.cjs`）与当前网关进程都不受影响 |
+
+- `guard.off` 是**停用意图文件**，优先级高于一切健康检查：守护每轮先读它，命中就退出，且这一轮连 `/healthz` 都不打；真正拉起网关之前还会再读一次。这就是「按 `[2]` 停掉的网关不会被复活」的保证。
+- 按 `[1]` 启动 / `[3]` 重启会删掉 `guard.off`，并在守护已安装时顺手把它重新拉起 —— 所以 `stop` 是**临时**停用，彻底停用要用 `uninstall`。
+- `guard.pid` 只用于 `status` 显示与防止重复启动，**不拿来按 PID 杀进程**：PID 会被系统复用，拿陈旧数字去 `taskkill` 有误伤无关进程的风险。停用靠意图文件让守护自己退。
+- 痕迹日志 `logs\guard.log` 用来区分「从没跑过」（文件不存在）与「跑过但被关了」；拉起、退避、退出各留一行。
+- 守护只用**浅检** `/healthz`（零网络 I/O、秒回）。不用 `?deep=1` —— 那会真打上游，代理不通时会把「活着但干不了活」误判成「死了」。
 
 仪表盘 http://localhost:8787 ｜ OpenAI 兼容端点 http://localhost:8787/v1 ｜ 统一网关 Key 见仪表盘「统一出口」或 `config.json` 的 `gatewayKey`
 
@@ -75,7 +112,7 @@ node scripts\autostart.cjs uninstall   :: 卸掉
    node scripts/setup-client.cjs --list      # 只报告检测到哪些客户端
    ```
 
-   只处理本机**确实装了**的 Claude Code / Gemini CLI / Codex CLI —— 不会给没装的工具凭空造目录（那会挡住它日后的首次初始化）。写前备份、重复执行幂等、Key 一律掩码输出；Codex 走 `env_key` 不把 Key 写进文件（先设环境变量 `XIAOJI_GATEWAY_KEY`）。一个客户端都没检测到时，只给通用 Base URL 接法。回归见 `test/setup-client-check.cjs`（31 项，全在临时 HOME 里跑，不碰真实 `~/.claude` 等目录）。
+   只处理本机**确实装了**的 Claude Code / Gemini CLI / Codex CLI —— 不会给没装的工具凭空造目录（那会挡住它日后的首次初始化）。写前备份、重复执行幂等、Key 一律掩码输出；Codex 走 `env_key` 不把 Key 写进文件（先设环境变量 `XIAOJI_GATEWAY_KEY`）。一个客户端都没检测到时，只给通用 Base URL 接法。回归见 `test/setup-client-check.cjs`（32 项，全在临时 HOME 里跑，不碰真实 `~/.claude` 等目录）。
 9. **逐 Key 精细管理**：「Keys」弹层能看到每把 Key 的掩码、是否冷却（冷却到几点）、人工启停状态、**各自的成功/失败次数**与最近使用时间，并单独启停/解除冷却/删除/新增。
    某把 Key 悄悄失效时，以前只能从"这家最近老失败"里猜、还会错怪整个厂商；现在一眼看出是哪一把。注定会被拒的操作（删到 0 把、停用最后一把）按钮**直接置灰**并写明原因。
 10. **模型别名**（把客户端的「熟名字」接到免费池）：客户端（WorkBuddy / Cursor / LobeChat / Cherry Studio）的模型下拉里全是 `gpt-4o`、`claude-3-5-sonnet` 这类**付费**名字，免费池里一个都没有 —— 以前要么每次手打 `groq/openai/gpt-oss-120b`，要么就得改客户端配置。现在在 `config.json` 里配一张别名表即可：

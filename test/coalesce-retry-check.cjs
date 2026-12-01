@@ -204,6 +204,20 @@ async function main() {
     `before=${before5} after=${hits['会限流一次']} retry=${(gwLog.match(/\[retry\]/g) || []).length} attempts=${r4.headers.get('x-xiaoji-attempts')} up=${upLog.slice(-8).join(' | ')}`)
   ok(r4.ms >= 900, `确实等过（耗时 ${r4.ms}ms >= 900ms, 不是立刻重打）`)
   ok(/\[retry\]/.test(gwLog), '日志里记了这次重试（不是悄悄发生）')
+  // ── 回退明细进响应头（2026-12-01 加）──
+  // x-xiaoji-attempts 只给个数, 用户看到"回退过 1 次"却不知道是谁、为什么。
+  // x-xiaoji-trail 把前几条原因直接放进头里 —— 让"这次为什么慢"当场可见, 不用事后查 usage_log。
+  // ⚠ 头里只能是 ASCII, 所以值是 encodeURIComponent 过的, 要 decode 才能读。
+  {
+    const trail = r4.headers.get('x-xiaoji-trail')
+    ok(!!trail, `回退后响应头带 x-xiaoji-trail（实得 ${trail}）`)
+    let decoded = ''
+    try { decoded = decodeURIComponent(trail || '') } catch {}
+    ok(/429/.test(decoded), `trail 解码后指出真原因（含 429, 实得 "${decoded.slice(0, 80)}"）`)
+    ok(/rl-free-8b/.test(decoded), `trail 指出是哪一家/哪个模型（实得 "${decoded.slice(0, 80)}"）`)
+    // 反断言: 值必须是纯 ASCII —— 中文没编码会直接被 Node 拒掉(Invalid character in header content)
+    ok(!/[^\x00-\x7F]/.test(trail || ''), 'trail 是纯 ASCII（中文已编码, 否则 setHeader 会抛）')
+  }
 
   // ══ 五、反断言: 长 Retry-After 不许等 ══
   console.log('\n【五】长 Retry-After 不等待（让用户白等更糟）')

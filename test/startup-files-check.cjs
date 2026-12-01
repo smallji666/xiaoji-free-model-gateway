@@ -32,7 +32,9 @@ ok(fs.existsSync(path.join(ROOT, 'package.json')) && fs.existsSync(path.join(ROO
   `项目根目录定位正确（${ROOT}）`)
 
 // 需要钉 CRLF 的启动入口。README 的交付话术直接引用它们, 所以文件名本身也算契约。
-const SCRIPTS = ['小鸡开关.bat', 'xiaoji-launcher.vbs']
+// packaging/start.vbs 是便携包的双击入口 —— 同样会被解压到任意 Windows 上运行,
+// 所以 CRLF / 纯 ASCII / 无 BOM 三条**一条都不能少**(它没法靠 .gitattributes 兜: 它在 zip 里)。
+const SCRIPTS = ['小鸡开关.bat', 'xiaoji-launcher.vbs', 'packaging/start.vbs']
 
 function stats(file) {
   const b = fs.readFileSync(path.join(ROOT, file))
@@ -70,6 +72,36 @@ ok(idxAll >= 0 && idxVbs > idxAll, '.gitattributes 里 *.vbs 排在通配规则�
 // 交付话术的落点: 文档让用户"双击 小鸡开关.bat", 改名而不同步文档会让这句话直接失效。
 const readme = (() => { try { return fs.readFileSync(path.join(ROOT, 'README.md'), 'utf8') } catch { return '' } })()
 ok(readme.includes('小鸡开关.bat'), 'README 仍提到启动入口「小鸡开关.bat」（交付话术的落点，改名必须同步文档）')
+
+// ── 便携包白名单（2026-12-01 补）──
+// 打包是"一旦发错就不可逆"的动作: 便携包里多一份 config.json = 把 API Key 发给全世界。
+// 用 --list（只打印清单、一个字节都不写）做断言, 既覆盖白名单又不真的复制 87MB。
+const { spawnSync } = require('child_process')
+const listed = spawnSync(process.execPath, [path.join(ROOT, 'scripts/make-dist.cjs'), '--list', '--portable'],
+  { cwd: ROOT, encoding: 'utf8' })
+const names = (listed.stdout || '').split(/\r?\n/).map((l) => l.trim().replace(/^  /, ''))
+ok(listed.status === 0, '--list --portable 能跑通（不写任何产物）')
+const forbidden = ['config.json', 'config.json.prev', 'usage_log.json', 'metrics.json', 'gateway.pid', 'guard.off']
+for (const f of forbidden) ok(!names.includes(f), `便携包不含 ${f}（含它就是泄漏 Key / 运行态）`)
+for (const f of ['node/node.exe', 'start.vbs', 'server.mjs', 'dashboard.html', 'package.json']) {
+  ok(names.includes(f), `便携包含有 ${f}`)
+}
+ok(names.filter((n) => n === 'START-HERE.txt').length === 1,
+  '便携包只有一份 START-HERE.txt（普通版那份让用户装 Node，是错的）')
+ok(names.filter((n) => n === 'README.md').length === 1,
+  '便携包只有一份 README.md（源码版那份引用了不存在的 scripts/）')
+ok(!names.some((n) => n.startsWith('docs/')),
+  '便携包不带 docs/（开发者文档里的 scripts/ 命令在这里跑不通）')
+// 便携版 README 必须自包含：不能出现 `scripts/...` 命令，否则用户照着敲必然找不到文件。
+const portableReadme = (() => { try { return fs.readFileSync(path.join(ROOT, 'packaging/README-portable.md'), 'utf8') } catch { return '' } })()
+ok(portableReadme.length > 500 && !portableReadme.includes('scripts/'),
+  'README-portable.md 自包含且不含 scripts/ 命令')
+const bat = fs.readFileSync(path.join(ROOT, '小鸡开关.bat'), 'latin1')
+ok(bat.indexOf('if exist "%DIR%node\\node.exe"') < bat.indexOf('set /p NODEV='),
+  '小鸡开关.bat 先找自带 node.exe，再找机器上装的（便携包必须自给自足）')
+const vbs = fs.readFileSync(path.join(ROOT, 'packaging/start.vbs'), 'latin1')
+ok(vbs.includes('\\node\\node.exe') && vbs.includes('/healthz') && vbs.includes('" /c "'),
+  'start.vbs 三件事齐全：自带 Node 优先 / 真等端口 / 无窗口启动')
 
 console.log(`\n  ${pass} 通过 / ${fail} 失败`)
 process.exit(fail ? 1 : 0)

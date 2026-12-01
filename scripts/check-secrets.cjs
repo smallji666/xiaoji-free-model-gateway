@@ -23,7 +23,7 @@ const path = require('node:path')
 const ROOT = path.join(__dirname, '..')
 
 // ⚠ 判据只有一份，在 scripts/publish-rules.cjs（2026-11-07 统一）。
-//   原来这里和 make-dist / sync-skill-dist 各抄一份，三份已经漂了：Groq 是 {20,} vs {30,}、
+//   原来这里和 make-dist / sync-skill-dist / pack-skill 各抄一份，已经漂了：Groq 是 {20,} vs {30,}、
 //   OpenRouter 是 [A-Za-z0-9]{20,} vs [0-9a-f]{40,}、Bearer 只有一处有、Perplexity 只有一处有 ——
 //   结果就是"自检通过但真凭据在包里"。同一份源数据不能有两套过滤条件。
 const { SECRET_RES } = require('./publish-rules.cjs')

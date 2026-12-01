@@ -1,5 +1,5 @@
 {
-  "_comment": "厂商 logo 本地清单。所有 logo 统一为 svg —— 真实 favicon 用 base64 嵌进 SVG <image> (脚本: scripts/imgs-to-svg.py), simple-icons 矢量直接拿 (脚本: scripts/fetch-vendor-logos.mjs)。",
+  "_comment": "厂商 logo 本地清单。所有 logo 统一为 svg —— 真实 favicon 已转成 base64 内嵌的 SVG <image>（原转换脚本是一次性的，已删除），simple-icons 矢量直接拿 (脚本: scripts/fetch-vendor-logos.mjs)。",
   "_brand_color_script": "scripts/brand-logos.mjs (给 simple-icons 注入 fill, 防止 <img> 加载时根 fill 不继承到 path)",
   "vendors": {
     "groq":        { "file": "groq.svg",        "source": "simple-icons + #F55036 fill" },

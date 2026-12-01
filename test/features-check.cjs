@@ -286,6 +286,42 @@ function makeSandbox() {
     const v2 = await j('/api/route?n=20', { headers: auth })
     chk('不带图时它仍在链上(没有把整个模型封掉)', has(v2.body), JSON.stringify((v2.body.top || []).map((x) => x.model)))
     rejectImages = false
+
+    // ── 9. 停用的供应商整家从 /v1/models 消失 ──
+    // 2026-12-01 修: 列表口径必须与路由一致(pickChain 用 `enabled !== false` 筛供应商)。
+    // 改之前, 用户把整家停用后它的模型**还在下拉里**, 路由却永远跳过它 ——
+    // 用户每次选中都失败, 体感是"这家模型全坏了"。
+    // 放最后的理由: 停用再启用会触发 refreshCatalogSafe(), 会扰动路由池, 不该影响前面 [1]~[8]。
+    console.log('\n[9] 停用的供应商不出现在 /v1/models')
+    const PROVIDER_ID = 'ffff1111-2222-3333-4444-555555555555'
+    const isOurs = (b) => (b.data || []).some((x) => x.id === `${PROVIDER}/${MODEL}` || x.id === MODEL)
+    chk('停用前: 列表里有该家模型', isOurs(await models()))
+    // 正常状态的浅检基线必须在**停用之前**取, 否则下面那条"不误报"断言测的是停用后的状态。
+    const hzOn = await j('/healthz')
+    const poolEmpty = (b) => (b.issues || []).some((x) => x.includes('所有供应商都已停用') || x.includes('没有任何可用模型'))
+    chk('正常状态: 浅检不报"接不了活"（防误报, 误报会训练人忽略 issues）', !poolEmpty(hzOn.body), JSON.stringify(hzOn.body.issues))
+    const tOff = await post(`/api/providers/${PROVIDER_ID}/toggle`, {})
+    chk('停用供应商 -> 200 且 enabled:false', tOff.status === 200 && tOff.body.enabled === false, JSON.stringify(tOff.body))
+    const mOff = await models()
+    // 两种 id 都要消失: 列表对每个模型同时给"厂商/模型"和裸名两条, 漏一条客户端照样能选到。
+    chk('停用后: 厂商/模型 与裸名两条都不再出现', !isOurs(mOff), JSON.stringify((mOff.data || []).map((x) => x.id)))
+    // 反断言: 别把列表筛成空的 —— 客户端拿到 data:[] 会认为网关没有可用模型。
+    chk('停用后: auto 仍在（没有筛成空列表）', (mOff.data || []).some((x) => x.id === 'auto'), JSON.stringify((mOff.data || []).map((x) => x.id)))
+    // 反断言: 管理面必须还看得见它, 否则用户没有任何入口把它重新启用(这是"隐藏"不是"删除")。
+    const stOff = await j('/api/state', { headers: auth })
+    chk('反断言: /api/state 仍能看到该供应商（否则无法重新启用）', (stOff.body.providers || []).some((p) => p.name === PROVIDER), JSON.stringify((stOff.body.providers || []).map((p) => p.name)))
+    // ── 10. 浅检要能报出"活着但接不了活" ──
+    // 深检早就判了 enabled.length===0, 但那要打上游; 浅检是 .bat 开关与客户端判活的唯一依据,
+    // 必须零 I/O 也能发现"池子里一个能跑的模型都没有"。
+    console.log('\n[10] 浅检 issues 覆盖"池子空了"')
+    const hzOff = await j('/healthz')
+    chk('停用唯一供应商后: 浅检 issues 报出"接不了活"', poolEmpty(hzOff.body), JSON.stringify(hzOff.body.issues))
+    // 契约反断言: 状态码与 ok/alive 不能变 —— guard.cjs 只看状态码, 一变就会把"活着但没模型"当"死了"反复重启。
+    chk('反断言: 浅检仍是 200 且 ok/alive 不变（不改契约）', hzOff.status === 200 && hzOff.body.ok === true && hzOff.body.alive === true, JSON.stringify(hzOff.body))
+    const tOn = await post(`/api/providers/${PROVIDER_ID}/toggle`, {})
+    chk('重新启用 -> 200 且 enabled:true', tOn.status === 200 && tOn.body.enabled === true, JSON.stringify(tOn.body))
+    chk('重新启用后: 模型回到列表（过滤是可逆的）', isOurs(await models()))
+    chk('重新启用后: 浅检的"接不了活"告警消失', !poolEmpty((await j('/healthz')).body))
   } catch (e) {
     fail++
     console.log('  FAIL  测试过程抛出异常 -> ' + ((e && e.stack) || e))

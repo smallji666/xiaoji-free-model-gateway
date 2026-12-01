@@ -16,6 +16,9 @@ fs.writeFileSync(path.join(DIR, 'config.json'), JSON.stringify({
     // (openrouter/free), 被 expandExplicit 按"厂商/模型"拆成 model="free" 后上游永远 404。
     // 单独一家(而不是往 testp 里塞第三个模型)是为了不动"testp 共 2 个模型"那条去重断言。
     { id: 'routerx', name: 'routerx', label: 'RouterX', base_url: 'http://127.0.0.1:8790/v1', api_key: 'sk-rx', keys: ['sk-rx'], model: 'routerx/free', models: ['routerx/free'], needs_proxy: false, enabled: true, ok: 0, err: 0, cooldownUntil: 0, lastError: '' },
+    // 2026-12-01 加: 思考模型。同样单独一家(而不是往 testp 塞第三个) —— 理由同上。
+    // 它的响应带 reasoning_content, 用来验"思考内容在 Gemini / Ollama 下有没有被转发"。
+    { id: 'thinkp', name: 'thinkp', label: 'ThinkP', base_url: 'http://127.0.0.1:8790/v1', api_key: 'sk-th', keys: ['sk-th'], model: 'think-model', models: ['think-model'], needs_proxy: false, enabled: true, ok: 0, err: 0, cooldownUntil: 0, lastError: '' },
   ],
 }, null, 2))
 
@@ -23,11 +26,15 @@ fs.writeFileSync(path.join(DIR, 'config.json'), JSON.stringify({
 // 记录上游真实收到的 model —— "拆错 id" 这类 bug 的唯一直接指纹就是上游收到的字符串,
 // 光看网关返回码看不出来(拆错之后上游照样可能 200)。
 const seenModels = []
+// 完整请求体: 验"跨协议转换后上游到底看到了什么"。只有它能把 tool_use/tool_result 丢没丢
+// 这类问题抓出来 —— 光看网关返回码是看不出来的(丢块之后上游照样 200)。
+let lastBody = null
 const fake = http.createServer((req, res) => {
   let b = ''
   req.on('data', (c) => (b += c))
   req.on('end', () => {
     const p = JSON.parse(b || '{}')
+    lastBody = p
     if (p.model) seenModels.push(String(p.model))
     // ⚠ 顺序要紧: 按 Key 区分的分支必须排在通用分支之前, 否则永远走不到(第一版就是这么废的)。
     // routerx 走另一把 Key: 它只列一个"以厂商名开头"的模型 id。必须列出来 ——
@@ -36,6 +43,10 @@ const fake = http.createServer((req, res) => {
     if (req.url === '/v1/models' && /sk-rx/.test(String(req.headers.authorization || ''))) {
       res.setHeader('content-type', 'application/json')
       return res.end(JSON.stringify({ data: [{ id: 'routerx/free', pricing: { prompt: '0', completion: '0' } }] }))
+    }
+    if (req.url === '/v1/models' && /sk-th/.test(String(req.headers.authorization || ''))) {
+      res.setHeader('content-type', 'application/json')
+      return res.end(JSON.stringify({ data: [{ id: 'think-model', pricing: { prompt: '0', completion: '0' } }] }))
     }
     if (req.url === '/v1/models') {
       res.setHeader('content-type', 'application/json')
@@ -56,10 +67,38 @@ const fake = http.createServer((req, res) => {
       return res.end(JSON.stringify({ id: 'c1', model: p.model, choices: [{ message: { role: 'assistant', content: 'ROUTER-OK' }, finish_reason: 'stop' }] }))
     }
     if (p.model === 'tool-model') {
+      // 流式形态（2026-12-01 加）: OpenAI 把一次工具调用打散成多个 delta ——
+      // 首个带 id+name, 后续只追加 arguments 的片段。这是 agent 客户端最常见的那条路。
+      if (p.stream) {
+        res.setHeader('content-type', 'text/event-stream')
+        res.write(`data: ${JSON.stringify({ choices: [{ delta: { tool_calls: [{ index: 0, id: 'call_1', function: { name: 'get_weather', arguments: '' } }] } }] })}\n\n`)
+        res.write(`data: ${JSON.stringify({ choices: [{ delta: { tool_calls: [{ index: 0, function: { arguments: '{"city":"北京"}' } }] } }] })}\n\n`)
+        res.write(`data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: 'tool_calls' }] })}\n\n`)
+        res.write('data: [DONE]\n\n')
+        return res.end()
+      }
       res.setHeader('content-type', 'application/json')
       return res.end(JSON.stringify({
         id: 'c2', object: 'chat.completion', model: p.model,
         choices: [{ message: { role: 'assistant', content: '', tool_calls: [{ id: 'call_1', type: 'function', function: { name: 'get_weather', arguments: '{"city":"北京"}' } }] }, finish_reason: 'tool_calls' }],
+        usage: { prompt_tokens: 5, completion_tokens: 3, total_tokens: 8 },
+      }))
+    }
+    // 思考模型夹具（2026-12-01 加）: 上游返回 reasoning_content，验它有没有被转发到
+    // Gemini 的 thought part / Ollama 的 thinking 字段。非流式和流式各一个入口。
+    if (p.model === 'think-model') {
+      res.setHeader('content-type', 'application/json')
+      if (p.stream) {
+        res.setHeader('content-type', 'text/event-stream')
+        res.write(`data: ${JSON.stringify({ choices: [{ delta: { reasoning_content: '6 乘 7' } }] })}\n\n`)
+        res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: '等于 42' } }] })}\n\n`)
+        res.write(`data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: 'stop' }] })}\n\n`)
+        res.write('data: [DONE]\n\n')
+        return res.end()
+      }
+      return res.end(JSON.stringify({
+        id: 'c3', object: 'chat.completion', model: p.model,
+        choices: [{ message: { role: 'assistant', content: '等于 42', reasoning_content: '6 乘 7' }, finish_reason: 'stop' }],
         usage: { prompt_tokens: 5, completion_tokens: 3, total_tokens: 8 },
       }))
     }
@@ -247,6 +286,68 @@ async function main() {
   r = await post(8788, '/v1/messages', A, { model: 'auto', max_tokens: 50, system: '你是助手', messages: [{ role: 'user', content: 'hi' }] })
   check('anthropic system string ok', r.json && r.json.content[0].text === '你好世界', r.text)
 
+  // ── Anthropic 多轮工具调用: tool_use / tool_result 必须真的转过去（2026-12-01 新增）──
+  // 修之前 blocksToOpenAIContent 只认 text / image, 这两个块被整个丢掉 —— Claude Code 这类客户端的
+  // 多轮工具调用会崩在"模型看不到工具结果"上。断言的是**上游收到的 payload**, 不是返回码:
+  // 丢块之后上游照样 200, 只有看 payload 才抓得到(这正是它能活到现在的原因: 此前零覆盖)。
+  {
+    const toolBody = {
+      model: 'tool-model', max_tokens: 100,
+      tools: [{ name: 'get_weather', description: '查天气', input_schema: { type: 'object', properties: { city: { type: 'string' } } } }],
+      messages: [
+        { role: 'user', content: '北京天气怎么样' },
+        { role: 'assistant', content: [
+          { type: 'text', text: '我查一下' },
+          { type: 'tool_use', id: 'toolu_1', name: 'get_weather', input: { city: '北京' } },
+        ] },
+        { role: 'user', content: [
+          { type: 'tool_result', tool_use_id: 'toolu_1', content: [{ type: 'text', text: '晴 25 度' }] },
+          { type: 'text', text: '那要不要带伞' },
+        ] },
+      ],
+    }
+    r = await post(8788, '/v1/messages', { ...A, 'anthropic-version': '2023-06-01' }, toolBody)
+    const msgs = (lastBody && lastBody.messages) || []
+    const asst = msgs.find((m) => m.role === 'assistant')
+    const toolMsg = msgs.find((m) => m.role === 'tool')
+    check('tool_use -> assistant.tool_calls（不是被丢掉）', !!asst && Array.isArray(asst.tool_calls) && !!asst.tool_calls[0] && asst.tool_calls[0].function.name === 'get_weather', JSON.stringify(msgs))
+    check('tool_use 的 input 被序列化成 arguments 字符串', !!asst && asst.tool_calls[0].function.arguments === '{"city":"北京"}', asst && JSON.stringify(asst.tool_calls))
+    check('同一块里的文本没有跟着丢（"我查一下"仍在）', !!asst && String(asst.content || '').includes('我查一下'), JSON.stringify(asst))
+    check('tool_result -> 独立的 role:"tool" 消息', !!toolMsg && toolMsg.tool_call_id === 'toolu_1', JSON.stringify(msgs))
+    check('tool_result 的数组内容被压成纯文本', !!toolMsg && toolMsg.content === '晴 25 度', toolMsg && JSON.stringify(toolMsg.content))
+    // 顺序: OpenAI 要求 role:"tool" 紧跟对应的 assistant, 顺序错了上游会拒。
+    const iA = msgs.findIndex((m) => m.role === 'assistant')
+    const iT = msgs.findIndex((m) => m.role === 'tool')
+    check('tool 消息紧跟在 assistant 之后', iT === iA + 1, `assistant@${iA} tool@${iT}`)
+    check('混在 tool_result 里的文本单独成一条 user（不被丢掉）', msgs.some((m) => m.role === 'user' && String(m.content || '').includes('那要不要带伞')), JSON.stringify(msgs.map((m) => m.role + ':' + String(m.content || '').slice(0, 16))))
+    // 反断言: 不能多塞一条空 user —— 空 content 会被部分上游判 400。
+    check('反断言: 没有空 content 的 user 消息', !msgs.some((m) => m.role === 'user' && (m.content === '' || m.content == null)), JSON.stringify(msgs))
+  }
+
+  // ── Anthropic 工具调用**输出**方向: 上游 tool_calls -> tool_use block（2026-12-01 新增）──
+  // 输入方向修好之后, 输出方向也必须验 —— 两个方向任缺一个, 客户端都拿不到工具调用。
+  // 这条此前同样零覆盖。
+  {
+    r = await post(8788, '/v1/messages', { ...A, 'anthropic-version': '2023-06-01' }, { model: 'tool-model', max_tokens: 100, messages: [{ role: 'user', content: '北京天气' }] })
+    const blocks = (r.json && r.json.content) || []
+    const tu = blocks.find((b) => b.type === 'tool_use')
+    check('上游 tool_calls -> Anthropic tool_use block', !!tu && tu.name === 'get_weather', JSON.stringify(blocks))
+    check('tool_use 的 input 是对象（不是 JSON 字符串）', !!tu && typeof tu.input === 'object' && tu.input.city === '北京', tu && JSON.stringify(tu.input))
+    check('stop_reason 标成 tool_use', !!r.json && r.json.stop_reason === 'tool_use', r.json && r.json.stop_reason)
+
+    // 流式形态（2026-12-01 加）: agent 客户端几乎都走流式, 而非流式对了不代表流式也对 ——
+    // 流式那条路要自己攒碎片再整块补发, 是两段完全独立的代码。
+    {
+      const resp = await fetch('http://127.0.0.1:8788/v1/messages', { method: 'POST', headers: { 'content-type': 'application/json', ...A }, body: JSON.stringify({ model: 'tool-model', max_tokens: 100, stream: true, messages: [{ role: 'user', content: '北京天气' }] }) })
+      const t = await resp.text()
+      check('anthropic 流式: 攒齐后补发 tool_use block', /"type":"tool_use"/.test(t) && /get_weather/.test(t), t.slice(0, 400))
+      check('anthropic 流式: 参数走 input_json_delta（不是塞进 text_delta）', /input_json_delta/.test(t) && /\\"city\\":\\"北京\\"/.test(t), t.slice(0, 500))
+      check('anthropic 流式: stop_reason=tool_use', /"stop_reason":"tool_use"/.test(t), t.slice(-300))
+      // 反断言: 工具调用的参数不能同时以 text_delta 的形式出现（那会让客户端把 JSON 当答案渲染）
+      check('反断言: 没有把工具参数当正文 text_delta 发出去', !/"type":"text_delta"[^}]*city/.test(t), t.slice(0, 600))
+    }
+  }
+
   // ── 配置快照 / 回滚（2026-10-17 新增）──
   // 这是"没有 git 时的退路"，三段都必须真跑：存 → 能列出来 → 删掉。
   // ⚠ 只用临时名字并在结尾删掉，不碰用户已有快照。
@@ -342,6 +443,32 @@ async function main() {
   r = await post(8788, '/v1beta/models/auto:generateContent', { 'x-goog-api-key': GK }, { contents: [{ role: 'user', parts: [{ text: 'hi' }] }] })
   check('gemini non-stream shape', r.json && r.json.candidates && r.json.candidates[0].content.parts[0].text === '你好世界' && r.json.usageMetadata.totalTokenCount === 15, r.text)
 
+  // ── Gemini 多轮函数调用: functionCall / functionResponse 必须真的转过去（2026-12-01 新增）──
+  // 与 Anthropic 那条同一个错误的两份。额外验证 Gemini 特有的一层: 它用 name 关联调用与响应,
+  // 没有 call id, 转成 OpenAI 的 role:"tool" 时必须回填出与前面 tool_calls 一致的 id。
+  {
+    r = await post(8788, '/v1beta/models/tool-model:generateContent', { 'x-goog-api-key': GK }, {
+      tools: [{ functionDeclarations: [{ name: 'get_weather', description: '查天气', parameters: { type: 'object', properties: { city: { type: 'string' } } } }] }],
+      contents: [
+        { role: 'user', parts: [{ text: '北京天气怎么样' }] },
+        { role: 'model', parts: [{ text: '我查一下' }, { functionCall: { name: 'get_weather', args: { city: '北京' } } }] },
+        { role: 'user', parts: [{ functionResponse: { name: 'get_weather', response: { result: '晴 25 度' } } }, { text: '那要不要带伞' }] },
+      ],
+    })
+    const gmsgs = (lastBody && lastBody.messages) || []
+    const gasst = gmsgs.find((m) => m.role === 'assistant')
+    const gtool = gmsgs.find((m) => m.role === 'tool')
+    check('functionCall -> assistant.tool_calls（不是被丢掉）', !!gasst && Array.isArray(gasst.tool_calls) && !!gasst.tool_calls[0] && gasst.tool_calls[0].function.name === 'get_weather', JSON.stringify(gmsgs))
+    check('functionCall 的 args 被序列化成 arguments 字符串', !!gasst && gasst.tool_calls[0].function.arguments === '{"city":"北京"}', gasst && JSON.stringify(gasst.tool_calls))
+    check('functionResponse -> 独立的 role:"tool" 消息', !!gtool, JSON.stringify(gmsgs))
+    // 关键: Gemini 没有 call id, 回填的 id 必须与 assistant.tool_calls[0].id **完全一致**,
+    // 否则上游会因为"tool_call_id 对不上任何调用"而 400。
+    check('回填的 tool_call_id 与前面的 tool_calls 一致', !!gtool && !!gasst && gtool.tool_call_id === gasst.tool_calls[0].id, `tool=${gtool && gtool.tool_call_id} call=${gasst && gasst.tool_calls[0].id}`)
+    check('functionResponse 的对象 response 转成 JSON 文本（不是 [object Object]）', !!gtool && gtool.content === '{"result":"晴 25 度"}', gtool && JSON.stringify(gtool.content))
+    check('混在 parts 里的文本单独成一条 user', gmsgs.some((m) => m.role === 'user' && String(m.content || '').includes('那要不要带伞')), JSON.stringify(gmsgs.map((m) => m.role + ':' + String(m.content || '').slice(0, 16))))
+    check('反断言: 没有空 content 的 user 消息', !gmsgs.some((m) => m.role === 'user' && (m.content === '' || m.content == null)), JSON.stringify(gmsgs))
+  }
+
   // Gemini 流式
   {
     const resp = await fetch('http://127.0.0.1:8788/v1beta/models/auto:streamGenerateContent?key=' + GK, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ contents: [{ parts: [{ text: 'hi' }] }] }) })
@@ -352,6 +479,61 @@ async function main() {
   // Ollama chat 非流式
   r = await post(8788, '/api/chat', { authorization: 'Bearer ' + GK }, { model: 'auto', stream: false, messages: [{ role: 'user', content: 'hi' }] })
   check('ollama chat non-stream', r.json && r.json.message && r.json.message.content === '你好世界' && r.json.done === true, r.text)
+
+  // ── Ollama 多轮工具调用: role:"tool" 不能被降级, tool_calls 不能丢（2026-12-01 新增）──
+  // 第四份同类错误。Ollama 的两处差异就地验证: arguments 是对象(要转字符串)、
+  // 工具结果用 tool_name 关联(要回填 tool_call_id)。
+  {
+    r = await post(8788, '/api/chat', { authorization: 'Bearer ' + GK }, {
+      model: 'tool-model', stream: false,
+      messages: [
+        { role: 'user', content: '北京天气怎么样' },
+        { role: 'assistant', content: '', tool_calls: [{ function: { name: 'get_weather', arguments: { city: '北京' } } }] },
+        { role: 'tool', content: '晴 25 度', tool_name: 'get_weather' },
+      ],
+    })
+    const omsgs = (lastBody && lastBody.messages) || []
+    const oasst = omsgs.find((m) => m.role === 'assistant')
+    const otool = omsgs.find((m) => m.role === 'tool')
+    check('assistant 的 tool_calls 没被丢掉', !!oasst && Array.isArray(oasst.tool_calls) && oasst.tool_calls[0].function.name === 'get_weather', JSON.stringify(omsgs))
+    check('对象形态的 arguments 被转成 JSON 字符串', !!oasst && oasst.tool_calls[0].function.arguments === '{"city":"北京"}', oasst && JSON.stringify(oasst.tool_calls))
+    check('role:"tool" 没有被降级成 user', !!otool, JSON.stringify(omsgs.map((m) => m.role)))
+    check('tool_name 回填出与前面一致的 tool_call_id', !!otool && !!oasst && otool.tool_call_id === oasst.tool_calls[0].id, `tool=${otool && otool.tool_call_id} call=${oasst && oasst.tool_calls[0].id}`)
+    check('反断言: 没有 role:"tool" 被塞进 user 消息里', !omsgs.some((m) => m.role === 'user' && String(m.content || '').includes('晴 25 度')), JSON.stringify(omsgs))
+  }
+
+  // ── 思考内容跨协议转发（2026-12-01 新增）──
+  // 上游的 reasoning_content 原来只用于"防空回答"判定、不转发。Gemini 有 thought part、
+  // Ollama 有 thinking 字段, 两者都能单独展示, 不该被吞掉。
+  // ⚠ 关键反断言: 思考**不能混进正文** —— 混进去客户端会把思考当答案渲染出来。
+  {
+    // Gemini 非流式
+    r = await post(8788, '/v1beta/models/think-model:generateContent', { 'x-goog-api-key': GK }, { contents: [{ role: 'user', parts: [{ text: '6 乘 7' }] }] })
+    const gparts = (r.json && r.json.candidates && r.json.candidates[0].content.parts) || []
+    check('gemini: 思考 -> thought part 且排在正文之前', !!gparts[0] && gparts[0].thought === true && gparts[0].text === '6 乘 7', JSON.stringify(gparts))
+    check('gemini: 正文仍是独立的 text part（没被混进思考）', !!gparts[1] && gparts[1].text === '等于 42' && !gparts[1].thought, JSON.stringify(gparts))
+    // Gemini 流式
+    {
+      const resp = await fetch('http://127.0.0.1:8788/v1beta/models/think-model:streamGenerateContent?key=' + GK, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ contents: [{ parts: [{ text: '6 乘 7' }] }] }) })
+      const t = await resp.text()
+      check('gemini 流式: 思考增量带 thought:true', /"thought":true/.test(t) && /6 乘 7/.test(t), t.slice(0, 300))
+      check('gemini 流式: 正文增量不带 thought', /"text":"等于 42"/.test(t) && !/"text":"等于 42"[^}]*"thought"/.test(t), t.slice(0, 400))
+    }
+    // Ollama 非流式
+    r = await post(8788, '/api/chat', { authorization: 'Bearer ' + GK }, { model: 'think-model', stream: false, messages: [{ role: 'user', content: '6 乘 7' }] })
+    check('ollama: 思考 -> message.thinking', !!r.json && r.json.message && r.json.message.thinking === '6 乘 7', JSON.stringify(r.json && r.json.message))
+    check('ollama: 正文仍在 content（没被混进思考）', !!r.json && r.json.message && r.json.message.content === '等于 42', JSON.stringify(r.json && r.json.message))
+    // Ollama 流式
+    {
+      const resp = await fetch('http://127.0.0.1:8788/api/chat', { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer ' + GK }, body: JSON.stringify({ model: 'think-model', messages: [{ role: 'user', content: '6 乘 7' }] }) })
+      const lines = (await resp.text()).trim().split('\n').filter(Boolean).map((l) => JSON.parse(l))
+      check('ollama 流式: 思考增量进 thinking', lines.some((l) => l.message && l.message.thinking === '6 乘 7'), JSON.stringify(lines.slice(0, 3)))
+      check('ollama 流式: 正文增量进 content', lines.some((l) => l.message && l.message.content === '等于 42'), JSON.stringify(lines.slice(0, 3)))
+    }
+    // OpenAI 协议: 本来就原样透传, 加一条回归断言防止以后被"顺手转换"弄丢
+    r = await post(8788, '/v1/chat/completions', A, { model: 'think-model', messages: [{ role: 'user', content: '6 乘 7' }] })
+    check('openai: reasoning_content 原样保留（不被转换弄丢）', !!r.json && r.json.choices[0].message.reasoning_content === '6 乘 7', JSON.stringify(r.json && r.json.choices[0].message))
+  }
 
   // Ollama chat 流式 NDJSON
   {

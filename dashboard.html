@@ -39,8 +39,10 @@
     --fs-2:11.5px; /* 正文：描述 / 列表 / 按钮 / 输入 */
     --fs-3:14px;   /* 标题：卡片标题 */
     --fs-4:21px;   /* 数字：统计条关键值 */
-    --r-lg:16px; --r-md:12px; --r-sm:9px;
-    --shadow:0 1px 2px rgba(18,42,77,.05),0 7px 20px rgba(32,73,124,.05);
+    /* 圆角体系（2026-11-13）：参考 FlClash 的连续曲率观感，把三档整体放大一档。
+       只动形状，不动配色/字号/布局；border-radius 不进盒模型，不会连锁两列高度。 */
+    --r-lg:20px; --r-md:14px; --r-sm:10px;
+    --shadow:0 1px 2px rgba(18,42,77,.035),0 10px 26px rgba(32,73,124,.055);
   }
   *{box-sizing:border-box;margin:0;padding:0}
   html{scroll-behavior:smooth}
@@ -86,7 +88,7 @@
   .topbar .logo-en{font-size:var(--fs-1);font-weight:500;color:rgba(255,255,255,.58);letter-spacing:.065em;text-transform:uppercase}
   /* 小黄鸡徽标: 奶白底(带一点暖) + 内高光。底色不用黄 —— 小黄鸡本身就是黄的,
      黄底上放黄鸡等于看不见。奶白徽标放在深蓝顶栏上, 黄/白/深蓝三色对鲜明。 */
-  .topbar .mark{width:28px;height:28px;border-radius:10px;background:linear-gradient(140deg,var(--card),#fff1cf);box-shadow:inset 0 1px rgba(255,255,255,.7),0 2px 6px rgba(0,0,0,.16);display:inline-flex;align-items:center;justify-content:center;overflow:hidden}
+  .topbar .mark{width:28px;height:28px;border-radius:var(--r-sm);background:linear-gradient(140deg,var(--card),#fff1cf);box-shadow:inset 0 1px rgba(255,255,255,.7),0 2px 6px rgba(0,0,0,.16);display:inline-flex;align-items:center;justify-content:center;overflow:hidden}
   .topbar .mark svg{width:20px;height:20px;display:block}
   .topbar .tagline{position:relative;z-index:1;font-size:var(--fs-2);color:rgba(255,255,255,.73)}
   .topbar .live{position:relative;z-index:1;margin-left:auto;display:inline-flex;align-items:center;gap:6px;color:#fff;background:rgba(255,255,255,.10);border:1px solid rgba(255,255,255,.18);padding:5px 11px;border-radius:980px;font-size:var(--fs-1);font-weight:600;backdrop-filter:blur(8px)}
@@ -103,8 +105,8 @@
   .col{display:flex;flex-direction:column;gap:10px;min-width:0}
 
   /* ── 卡片 ─────────────────────────── */
-  .card{position:relative;background:var(--card);border:1px solid var(--line);border-radius:var(--r-lg);padding:13px 15px;box-shadow:var(--shadow);transition:border-color .18s,box-shadow .18s}
-  .card:not(.hero):hover{border-color:#d2e1f3;box-shadow:0 2px 4px rgba(18,42,77,.05),0 16px 36px rgba(32,73,124,.085)}
+  .card{position:relative;background:var(--card);border:1px solid var(--line);border-radius:var(--r-lg);padding:15px 15px;box-shadow:var(--shadow);transition:border-color .18s,box-shadow .18s}
+  .card:not(.hero):hover{border-color:#d2e1f3;box-shadow:0 2px 4px rgba(18,42,77,.045),0 16px 36px rgba(32,73,124,.075)}
   /* ⚠ 每张 .card 都带 .reveal 动画(animation-fill-mode:both), 会各自形成层叠上下文,
      于是"后出现的卡片"会盖住"前面的卡片里溢出的浮层" —— 厂商选择器的下拉就这样被
      下面的「免费模型目录」压住了。给带下拉的卡片单独提一层即可。 */
@@ -130,6 +132,10 @@
   .kv code{flex:1;font-family:ui-monospace,"SF Mono",Consolas,monospace;font-size:var(--fs-2);word-break:break-all;letter-spacing:-.015em;color:var(--ink)}
   .kv .tag{font-size:var(--fs-1);color:var(--accent);background:var(--accent-bg);padding:2px 7px;border-radius:980px;font-weight:650;flex:0 0 auto}
   .hint{font-size:var(--fs-2);color:var(--sub);margin-top:7px;line-height:1.5}
+  /* 防扣费成绩单：绿色 = 拦住了坏事，与页面的蓝白主色不冲突（状态色语义见 :root） */
+  .guardline{padding:9px 12px;border-radius:9px;background:var(--ok-bg);border:1px solid #cfe8d8;font-size:var(--fs-2);color:var(--text);line-height:1.6}
+  .guardline b{color:var(--ok);font-variant-numeric:tabular-nums;font-size:var(--fs-1)}
+  .guardline .sub{color:var(--sub);margin-left:2px}
   /* 说明行里的路径不再套胶囊（2026-10-17）：一句话里 4 个带边框的小方块，读起来是一地碎屑。
      等宽字体 + 更深的墨色已经足够表达"这是可以直接抄的路径"，胶囊是多余的一层框。 */
   .hint code{background:transparent;border:none;padding:0;font-size:var(--fs-2);color:var(--ink);font-weight:500;font-family:ui-monospace,Consolas,monospace}
@@ -172,13 +178,16 @@
   button{
     background:var(--accent);color:#fff;border:none;border-radius:980px;
     padding:7px 15px;font-size:var(--fs-2);font-weight:600;letter-spacing:-.01em;cursor:pointer;font-family:inherit;
-    transition:background .15s
+    transition:background .15s,transform .15s
   }
   /* ⚠ 这条只给"主按钮"(蓝底白字)用。变体按钮(.gray/.danger/.tiny/.snip-tab/.tab/.vbtn)必须
      自己写 hover 背景 —— 否则会继承这条蓝底, 而它们的文字颜色不是白色, 悬停时就是"蓝底看不清字"
      (用户截图反馈过: 配置片段里鼠标划过某个 tab, 整块变蓝、字几乎看不见)。
      用 :not() 逐个排除, 比给每个变体补一条覆盖更不容易漏。 */
   button:hover:not(.gray):not(.danger):not(.tiny):not(.snip-tab):not(.tab):not(.vbtn){background:var(--accent-h)}
+  /* 按压反馈（FlClash 的 Apple 式交互）：transform 不占布局，不影响两列高度；
+     排除链与 hover 完全一致，避免变体按钮被误伤。 */
+  button:active:not(.gray):not(.danger):not(.tiny):not(.snip-tab):not(.tab):not(.vbtn){transform:translateY(1px)}
   button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
   /* 置灰的按钮必须有明确的视觉反馈, 否则用户会以为是"点了没反应"而不是"这一步不允许"。
      只调透明度和光标, 不动 hover 背景 —— 否则会把主按钮(蓝底)在 disabled 时变成透明。 */
@@ -478,7 +487,10 @@
      ② 修掉 `.mrow` 类名撞车（弹层那条规则把目录表行撑成 36px）后，右列一次少了 170px；
      ③ 表行显式定成 32px 又长回 102px。最终 244 → 两视口 47 / 29px。
      目录行数是动态的 —— 这个数字会一直漂，别当常量抄，每次改完跑一次 layout-check。 */
-  #changes{max-height:244px}
+  /* ⚠ 244 → 449（2026-11-13）：左列活数据长高（供应商 10 家 / 使用记录 30 条 / 发现更多 15+49 家），
+     两列体检实测 1200px 差 246px、1440px 差 164px，双双越线；沿「差多少补多少」加 205px，
+     两视口回落到 41px 上下。⚠ 它仍是平衡量不是常量，卡片内容一改就要重跑两列体检。 */
+  #changes{max-height:449px}
   .chg{display:flex;gap:9px;align-items:flex-start;font-size:var(--fs-2);padding:5px 0;border-bottom:1px solid var(--line-soft)}
   .chg:last-child{border-bottom:none}
   .chg>span{min-width:0;flex:0 0 auto}
@@ -604,7 +616,7 @@
   /* ── Toast ───────────────────────── */
   #toasts{position:fixed;right:20px;bottom:20px;display:flex;flex-direction:column;gap:8px;z-index:99}
   .toast{
-    background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px 14px;font-size:var(--fs-2);
+    background:var(--card);border:1px solid var(--line);border-radius:var(--r-md);padding:10px 14px;font-size:var(--fs-2);
     box-shadow:0 6px 24px rgba(0,0,0,.10);max-width:340px;animation:tin .22s cubic-bezier(.22,.61,.36,1)
   }
   .toast b{display:block;margin-bottom:2px;font-size:var(--fs-2);font-weight:600}
@@ -617,7 +629,7 @@
   footer{text-align:center;font-size:var(--fs-1);color:var(--faint);padding:20px 0 0}
 
   /* ── 顶栏视图切换 ─────────────────── */
-  .tabs{margin-left:auto;display:flex;gap:2px;background:rgba(255,255,255,.12);border:1px solid rgba(255,255,255,.16);border-radius:10px;padding:2px;position:relative;z-index:1}
+  .tabs{margin-left:auto;display:flex;gap:2px;background:rgba(255,255,255,.12);border:1px solid rgba(255,255,255,.16);border-radius:var(--r-sm);padding:2px;position:relative;z-index:1}
   .tab{border:0;background:transparent;color:rgba(255,255,255,.72);font:inherit;font-size:var(--fs-2);font-weight:500;padding:5px 13px;border-radius:8px;cursor:pointer;transition:background .15s,color .15s}
   .tab:hover{color:#fff;background:rgba(255,255,255,.12)}
   .tab.on{background:#fff;color:var(--ink)}
@@ -733,7 +745,11 @@
 
 <div class="topbar">
   <span class="logo"><span class="mark"><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><ellipse cx="12" cy="15.6" rx="7.6" ry="6.2" fill="#ffc61a"/><ellipse cx="12" cy="15.4" rx="5.2" ry="4.4" fill="#ffe066" opacity=".6"/><circle cx="12" cy="8.2" r="5.6" fill="#ffce33"/><path d="M10.2 3.1c.3-1.1 1.5-1.4 2.1-.6.7-.6 1.8-.1 1.7.8" stroke="#f5a800" stroke-width="1.3" stroke-linecap="round"/><circle cx="9.9" cy="7.9" r="1" fill="#4a3210"/><circle cx="14.1" cy="7.9" r="1" fill="#4a3210"/><circle cx="10.25" cy="7.55" r=".33" fill="#fff"/><circle cx="14.45" cy="7.55" r=".33" fill="#fff"/><ellipse cx="7.7" cy="9.9" rx="1.2" ry=".75" fill="#ff9a8b" opacity=".7"/><ellipse cx="16.3" cy="9.9" rx="1.2" ry=".75" fill="#ff9a8b" opacity=".7"/><path d="M12 9.9l-2 1.8h4l-2-1.8Z" fill="#ff8a1f"/><path d="M10.1 11.7h3.8L12 13.6l-1.9-1.9Z" fill="#e8720a"/><path d="M6.6 15.4c1.6-1.3 3.5-1.5 4.9-.9" stroke="#f0a800" stroke-width="1.4" stroke-linecap="round"/><path d="M9.4 21.3l-1 1.6M12 21.7v1.7M14.6 21.3l1 1.6" stroke="#ff8a1f" stroke-width="1.4" stroke-linecap="round"/></svg></span>小鸡免费模型 <span class="logo-en">XiaoJi Free Model</span></span>
-  <span class="tagline">一个端点，汇入各家免费模型 · OpenAI / Claude / Gemini / Ollama 兼容 · auto 自动路由回退 · 只接文字对话模型</span>
+  <!-- tagline（2026-12-01 改）：原来是一串能力清单（五协议 / auto 回退 / 只接对话模型），
+       那是写给开发者看的。用户要的是"我能得到什么"。现在三句都是收益：
+       ① 一个端点接入所有免费模型 ② 用光自动换下一家（对标 magpie 那句"用完一个切下一个"）
+       ③ 每个模型都验过是真免费 —— 这是竞品给不出的承诺。协议细节挪到下方 hint。 -->
+  <span class="tagline">一个端点接入所有免费模型 · 用光了自动换下一家 · 每个模型都验过是真免费，不会偷偷扣钱</span>
   <span class="live"><span class="dot" id="livedot"></span><span id="livetxt">检测中…</span></span>
   <nav class="tabs" role="tablist" aria-label="视图切换">
     <button class="tab on" id="tab-dash" role="tab" aria-selected="true" data-act="view" data-view="dash">仪表盘</button>
@@ -755,7 +771,7 @@
         <div class="kv"><span class="lbl">模型</span><code>auto</code><span class="tag">自动路由 + 失败回退</span></div>
       </div>
       <p class="hint">也可填 <code>供应商名/模型名</code> 指定来源。Claude 用 <code>/v1/messages</code>、Gemini 用 <code>/v1beta</code>、Ollama 用 <code>/api/chat</code>，同一 Key。</p>
-      <!-- 手工改过 config.json 时，热重载合并了什么（2026-10-17）。内容由 renderState 填。 -->
+      <!-- 手工改过 config.json 时，热重载合并了什么（2026-10-17）。内容由 refresh() 填。 -->
       <div id="cfdrift"></div>
       <div style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap">
         <button class="small gray" data-act="snippets">配置片段 · 一键接入各种客户端</button>
@@ -844,6 +860,15 @@
         <span id="addmsg" style="font-size:var(--fs-2);color:var(--sub)"></span>
       </div>
     </div>
+
+    <!-- 防扣费成绩单（2026-12-01）。放在「免费模型目录」正上方：它讲的正是这个池子——
+         池里 54 个可用，池外 125 个被挡下。也是本项目唯一一项竞品给不出的数字：
+         它们靠"目录说了算"（Free 延迟 30 天生效），我们是靠实测把不该进池的模型挡在外面。
+         ⚠ 位置是**右列**、且**独立成块**，不是塞进左列首卡或目录卡内部，两个原因：
+         ① 左列本来就比右列高，再往左列加 46px，1200px 下两列差从 68px 涨到 114px（版面体检红）；
+         ② 目录卡每次 renderCatalog() 整块重建 innerHTML，塞进去会被抹掉（layout-check 注入假目录后必崩）。
+         内容由 refresh() 填（数据在 /api/state.guard）；total 与 inPool 都为 0 时整行不显示。 -->
+    <div id="guardline" class="guardline" style="display:none"></div>
 
     <div class="card reveal">
       <h2 title="⭐ 推荐 · ⏳ 限时免费 · ⛔ 失效（删除线）· 名单外不进池。只接能输出文字的对话模型 —— 嵌入 / 重排 / 审核 / 语音 / OCR / 纯图像视频生成会被自动排除，不会混进 auto。免费判定以上游价格元数据 + 每日自动同步的白名单为准。">免费模型目录<span class="spacer"></span>
@@ -1189,6 +1214,38 @@ async function refresh(){
   if (sig !== PROV_SIG) { PROV_SIG = sig; renderProviders() }
   if (s.ruleset) RULES_CACHE = s.ruleset
   if (RULES_CACHE) renderRules(RULES_CACHE)
+  // 防扣费成绩单（2026-12-01）。放在 refresh 里而不是 loadStats 里：
+  // guard 是 /api/state 的字段，而 loadStats 拉的是 /api/stats（另一份口径）。
+  // 第一版写进了 loadStats → 它那里的 s 根本没有 guard → 条件恒假 → 整行永远不显示，
+  // 而"数据有、界面无"正是这行要治的病，结果自己先犯了。被 layout-check 的
+  // 「可见性符合数据」断言当场抓住（total=125 却隐藏）。
+  {
+    const g = s.guard || {}
+    const el = $('guardline')
+    if (el) {
+      if (g.total > 0) {
+        // 明细进 title，正文只留"总数 + 最硬的那条证据"。
+        // 为什么不是三个数字平铺：1200px 下左列只有 ~515px 文字宽，三组数字会折成两行，
+        // 左列长高 65px —— 而左列本来就是高的那一列（实测两列差 68 → 133px，版面体检当场变红）。
+        // 这行的职责是"让人一眼看见"，报表式的拆解放 tooltip 就够了。
+        const bits = []
+        if (g.blocked) bits.push(`实测撞到计费/下架 ${g.blocked} 个`)
+        if (g.quarantined) bits.push(`未通过免费校验 ${g.quarantined} 个`)
+        if (g.recent7d) bits.push(`近 7 天新增 ${g.recent7d} 个`)
+        el.style.display = ''
+        el.title = bits.join(' · ')
+        el.innerHTML = `已把 <b>${g.total}</b> 个不该进池的模型挡在池外`
+          + (g.blocked ? `<span class="sub"> · ${g.blocked} 个是实测撞到计费/下架</span>` : '')
+      } else if (g.inPool > 0) {
+        // 没有拦截记录 ≠ 没有做事。刚装好的用户看到"0 个被拦"等于什么都没说，
+        // 而"池里 N 个全部通过免费校验"是一个真实的承诺（每个都过了四层判定才进池）。
+        el.style.display = ''
+        el.innerHTML = `池里 <b>${g.inPool}</b> 个模型全部通过免费校验<span class="sub"> · 目录扫描 + 价格元数据 + 白名单，没验过的不进池</span>`
+      } else {
+        el.style.display = 'none'
+      }
+    }
+  }
   loadStats()
 }
 function setLive(on){

@@ -140,6 +140,16 @@ const PROBE = `JSON.stringify((() => {
   const rows = [...document.querySelectorAll('.prow')].map(r => Math.round(r.getBoundingClientRect().height));
   out.prowH = rows;
 
+  // 防扣费成绩单（2026-12-01 补）：它在 hero 卡里，随 s.guard 数据切换 display。
+  // 守的是**"做了但没人看见"**这一族病：拦截数据明明有，整行却不显示 ——
+  // 而这行的存在意义就是把"负向优势"（挡住了多少坑）变成看得见的东西。
+  // 光断言"元素存在"不够（它是 style="display:none" 静态写在 HTML 里的），必须量**计算后**的 display。
+  const gl = document.getElementById('guardline');
+  out.guard = gl ? {
+    vis: getComputedStyle(gl).display !== 'none',
+    txt: (gl.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 100),
+  } : null;
+
   // 横向溢出：按视觉判定。元素自己的盒超出视口不算数，只要祖先有 overflow 裁剪且该祖先没超视口，
   // 视觉上就是被裁掉的（.chg .bd 里 nowrap+ellipsis 的行内元素就是这种）。
   const clipped = (e) => {
@@ -212,7 +222,15 @@ const PROBE = `JSON.stringify((() => {
     if (inj.result.result.value !== 'injected') console.log('  ⚠ 目录数据注入失败：' + JSON.stringify(inj.result.result.value))
     await sleep(400)
     const ev = await send('Runtime.evaluate', { expression: PROBE, returnByValue: true }, sid)
-    return JSON.parse(ev.result.result.value)
+    const out = JSON.parse(ev.result.result.value)
+    // 页面里拿不到"后端认为该显示什么"，只能另问一次 /api/state。
+    // 可见性的**期望值**必须来自数据本身，不能来自"我记得应该显示"。
+    const st = await send('Runtime.evaluate', {
+      expression: `fetch('/api/state').then(r=>r.json()).then(s=>JSON.stringify(s.guard||{}))`,
+      awaitPromise: true, returnByValue: true,
+    }, sid)
+    try { out.guardState = JSON.parse(st.result.result.value || '{}') } catch { out.guardState = null }
+    return out
   }
 
   const d = await measure(1200, 900, false)
@@ -233,6 +251,22 @@ const PROBE = `JSON.stringify((() => {
 
   if (d.prowH.length < 2) ts('供应商行等高', '供应商行少于 2 条')
   else t('供应商行等高', new Set(d.prowH).size === 1, `[${d.prowH.join(', ')}]`)
+
+  // ── 防扣费成绩单（2026-12-01 补）──
+  // 判据是**关系**而不是定值：有拦截记录或有可用模型 → 必须显示；两者皆无 → 必须隐藏。
+  // 不写死"125 个"之类的数字，否则换个沙箱/换台机器就假红。
+  {
+    const g = d.guardState || null
+    const el = d.guard
+    if (!el) t('hero 卡里有 #guardline 容器', false, '找不到 #guardline（模板被改过？）')
+    else if (!g) ts('防扣费成绩单可见性', '/api/state 取不到 guard 字段')
+    else {
+      const wantVis = !!(g.total > 0 || g.inPool > 0)
+      t('防扣费成绩单可见性符合数据', el.vis === wantVis,
+        `total=${g.total} inPool=${g.inPool} → 期望${wantVis ? '显示' : '隐藏'}，实际${el.vis ? '显示' : '隐藏'}`)
+      if (el.vis) t('防扣费成绩单文案无 undefined/NaN', !/undefined|NaN/.test(el.txt), `「${el.txt}」`)
+    }
+  }
 
   t('字号只用 4 档体系', d.strays.length === 0, d.strays.join(', '))
   t(`最小档(${ALLOWED_FS[0]}) 叶子占比 < ${MAX_P11}%`, d.p11 < MAX_P11, `实际 ${d.p11}%（${d.leaves} 个叶子）`)

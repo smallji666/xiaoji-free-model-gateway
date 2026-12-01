@@ -19,8 +19,11 @@ rem only symptom was "Start failed" next to an empty log. So resolve dynamically
 rem   1) the "current" pointer file written by the installer  2) newest versioned dir  3) PATH
 set "NODEBASE=%USERPROFILE%\.workbuddy-ai\binaries\node\versions"
 set "NODE="
-set /p NODEV=<"%NODEBASE%\current" 2>nul
-if defined NODEV if exist "%NODEBASE%\%NODEV%\node.exe" set "NODE=%NODEBASE%\%NODEV%\node.exe"
+rem Bundled runtime first (portable package has node\node.exe next to this file).
+rem If it is there, this folder is self-contained -- never depend on a machine-installed Node.
+if exist "%DIR%node\node.exe" set "NODE=%DIR%node\node.exe"
+if not defined NODE set /p NODEV=<"%NODEBASE%\current" 2>nul
+if not defined NODE if defined NODEV if exist "%NODEBASE%\%NODEV%\node.exe" set "NODE=%NODEBASE%\%NODEV%\node.exe"
 if not defined NODE for /f "delims=" %%d in ('dir /b /ad /o-d "%NODEBASE%" 2^>nul') do (
   if not defined NODE if exist "%NODEBASE%\%%d\node.exe" set "NODE=%NODEBASE%\%%d\node.exe"
 )
@@ -38,6 +41,7 @@ cscript //nologo "%VBS%" "%NODE%" "%SERVER%" "%LOG%"
 echo   Starting gateway... (a cold first start can take up to 10s)
 call :waitstart
 if errorlevel 1 goto startfail
+call :guardon
 echo.
 echo   [OK] XiaoJi Free Model started (hidden background process, no window).
 echo        Dashboard:  http://localhost:%PORT%/
@@ -123,6 +127,7 @@ cscript //nologo "%VBS%" "%NODE%" "%SERVER%" "%LOG%"
 echo   Starting gateway...
 call :waitstart
 if errorlevel 1 goto startfail2
+call :guardon
 echo   [OK] Started (hidden).
 timeout /t 2 >nul
 goto menu
@@ -145,6 +150,7 @@ goto menu
 if "%RUN%"=="0" goto notrunning
 echo.
 echo   [*] Stopping gateway ...
+call :guardoff
 call :killport
 timeout /t 2 >nul
 call :check
@@ -166,6 +172,7 @@ timeout /t 2 >nul
 goto menu
 
 :do_restart
+call :guardoff
 if "%RUN%"=="1" call :killport
 timeout /t 2 >nul
 goto do_start
@@ -190,6 +197,18 @@ goto menu
 echo   [!] No log file yet.
 timeout /t 2 >nul
 goto menu
+
+rem ---- Guard stop intent: written BEFORE killing the gateway port ----
+rem Otherwise the survival guard would restart the gateway immediately after
+rem [2] Stop. guard.cjs checks guard.off before it even probes /healthz.
+:guardoff
+echo stopped>"%DIR%guard.off"
+exit /b
+
+:guardon
+if exist "%DIR%guard.off" del "%DIR%guard.off" >nul 2>&1
+if exist "%DIR%scripts\guard.cjs" "%NODE%" "%DIR%scripts\guard.cjs" start >nul 2>&1
+exit /b
 
 :killport
 for /f "tokens=5" %%a in ('netstat -ano ^| findstr /C:":%PORT% " ^| findstr /C:"LISTENING"') do taskkill /PID %%a /F >nul 2>&1
