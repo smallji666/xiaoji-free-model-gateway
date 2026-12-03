@@ -43,6 +43,7 @@
  *   8827 gw / 8828 up   fail-path-check（8829/8830 是它**故意不监听**的死端口）
  *   8831 gw / 8832 up   key-rotate-check
  *   8833 gw             wl-freshness-check（无假上游，全靠桩源）
+ *   8834 gw / 8835 up   review-check（拉黑复审正文证据）
  *   (无端口)            setup-client-check / autostart-check / startup-files-check
  *                       —— 纯文件级断言，用 os.tmpdir() 临时 HOME，绝不起网关、不占端口
  *   (无端口)            publish-rules-check —— 只读 scripts/ 源码，不写盘、不占端口
@@ -72,6 +73,7 @@ const GROUPS = {
   offline: [
     ['protocol-test.cjs', '四协议入口 + 流式/非流式 + 5 类边界'],
     ['gate-check.cjs', '免费校验闸门（隔离/解除）'],
+    ['review-check.cjs', '拉黑复审正文证据（200+错误体不得解禁）'],
     ['anon-check.cjs', '免 Key 端点实测转正的判据契约'],
     ['batch1-check.cjs', '安全与数据完整性'],
     ['batch2-check.cjs', '可观测性数据层'],

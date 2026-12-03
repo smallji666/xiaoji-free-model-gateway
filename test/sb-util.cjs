@@ -148,6 +148,9 @@ const CLEAN_DIRS = ['sb-main', 'sb-gate', 'sb-corrupt', 'sb-conflict', 'sb-feat'
   'sb-scope',
   // 2026-10-23 补: fail-path-check 的沙箱（同上）。
   'sb-path',
+  // 2026-12-04 补: review-check 的沙箱。CLEAN_DIRS 现只作兜底（动态扫描 sb-* 已覆盖），
+  //   但照旧登记，免得哪天目录名规则变了又漏掉。
+  'sb-review',
   // logs/ 与 shots/ 是 test/ 顶层的产物（protocol-test 的网关日志、shotseg 的截图），
   // 同样得登记，否则清不掉。
   'logs', 'shots',

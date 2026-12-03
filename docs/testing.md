@@ -16,8 +16,9 @@ node test/run-all.cjs protocol   # 只跑文件名含关键词的套件
 **三组分层**：
 
 - **offline** —— 假上游 / 纯函数 / 本地文件，**零 Key、零网络、零浏览器**。CI 跑的就是这一组
-  （本机带目录扫描结果时合计 **868 项 / 25 个套件**，2026-12-02 精简后实测；CI 里没有扫描结果时
-  `model-type-check` 会跳过依赖扫描的断言，合计相应减少，但套件仍全绿）。
+  （**项数刻意不写死**：CI 没有目录扫描结果时 `model-type-check` 会跳过依赖扫描的断言，
+  本机带扫描结果时数字又不一样 —— 权威值以本次 `npm test` 的实际输出为准，
+  与 `.github/workflows/tests.yml` 的口径一致。2026-12-02 的 868 项 / 25 套件只是历史基线）。
 - **local** —— 需要**本机 8787 网关在跑** + Edge 浏览器（仪表盘版面与交互），合计 **73 项**
   （layout 17 + console 50 + mobile-layout 6；2026-12-02 实测）。
 - **online** —— 需要真实厂商 Key + 代理（端到端打通真实上游）。
@@ -31,6 +32,7 @@ node test/run-all.cjs protocol   # 只跑文件名含关键词的套件
 |---|---|
 | `protocol-test.cjs` | **五种**协议入口（OpenAI chat / **Responses** / Anthropic / Gemini / Ollama）+ 流式/非流式 + **5 类边界**（空响应体 / HTTP 200 但正文是错误对象 / SSE 缺 `[DONE]` / 上游中途断开 / 超大响应被 4MB 上限截断）+ **配置快照**存列删 + **路由组**（建/列/进 `/v1/models`/按组名真发请求/去重/拒绝 auto·嵌套·撞别名/别名指向组/删除后不再展开）共 **79 项**（假上游，不碰生产；含「流式请求遇 200+JSON」错误体/正常体一对反断言）+ **跨协议工具调用双向**（Anthropic `tool_use`/`tool_result`、Gemini `functionCall`/`functionResponse`（含 name→tool_call_id 回填）、Ollama `role:"tool"` 不降级 + 对象型 `arguments` 转字符串、Responses `function_call` 并入同一条 assistant，2026-12-01 加 23 项；输入方向断言的是**上游收到的 payload**——丢块之后上游照样 200，只看返回码抓不到）+ **思考内容转发**（Gemini `thought:true` / Ollama `thinking`，非流式与流式四个入口 + 「思考不能混进正文」两条反断言 + OpenAI 透传回归，2026-12-01 加 9 项）+ **Anthropic 流式工具调用输出**（agent 客户端几乎都走流式，与非流式是两段独立代码，2026-12-01 加 4 项） |
 | `gate-check.cjs` | 免费校验闸门 **29 项**（手动填的模型必须被隔离、只改 Key 不能误隔离、**解除隔离必须真的回到 `/v1/models` 而不只是删掉标记**）。独立沙箱跑，首尾各算一次生产 `config.json` 哈希做"没碰生产"的守卫 |
+| `review-check.cjs` | 拉黑自动复审的**正文证据 10 项**（2026-12-04）：HTTP 200 + 错误体不得解除拉黑、不得回到 `/v1/models`、复审原因要留诊断；真恢复的模型仍要能解禁并回到池里（防"一律不解禁"的假闸门）；已停用供应商不发出复审请求；生产配置未碰。独立沙箱 8834/8835。**先写红测再改代码** —— 修改前 4 条失败精确对应漏洞 |
 | `anon-check.cjs` | 免 Key 端点实测转正的**判据契约 18 项**（`isAnonProvider()` 的判定口径、`ANON_MODEL_CAP`、429 不算数、anon 家不发 `Authorization` 头） |
 | `batch1-check.cjs` | 安全与数据完整性 **29 项**（Key 不外泄 / 配置损坏可恢复 / 原子写 / 413 / SSRF / 取消传播 / 端口占用明确退出） |
 | `batch2-check.cjs` | 可观测性数据层 **55 项**（请求 ID 贯通 / usage 扩字段与过滤分页 / metrics 小时聚合与 p50-p95 / `/v1/models` 缓存与失效） |

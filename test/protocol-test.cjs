@@ -52,7 +52,7 @@ const fake = http.createServer((req, res) => {
       res.setHeader('content-type', 'application/json')
       // ⚠ 必须把 config 里声明的两个模型都列出来：启动同步完成后会触发一次目录重扫，
       //   若这里只列 test-model，池子会被重扫结果覆盖成 1 个，"路由组去重"用例就变成
-      //   cands2=1 稳定失败（本机网络慢、同步晚到，所以一直是侥幸绿）。
+      //   cands2=1 稳定失败。路由组用例里另有"等池同步落定"的显式等待，不再靠时机侥幸绿。
       return res.end(JSON.stringify({ data: [
         { id: 'test-model', pricing: { prompt: '0', completion: '0' } },
         { id: 'tool-model', pricing: { prompt: '0', completion: '0' } },
@@ -368,6 +368,16 @@ async function main() {
   // 而不是"配置写进去了" —— 所以关键断言在 /api/route 的 candidates 与真实请求的 200 上。
   {
     const nm = 'proto-grp'
+    // ⚠ 启动 3 秒后的目录扫描会按"上游真实列出的免费模型"重排 testp 的池。
+    //   去重断言要求 testp 恰好有 2 个候选，若抢在扫描前断言就会 cands2=1 假红。
+    //   这里按**实际池内容**等落定（不是固定 sleep，也不是只看 healthz），超时后再断言，
+    //   真有模型被误剔出池时照样会红。
+    for (let i = 0; i < 80; i++) {
+      const st = await (await fetch('http://127.0.0.1:8788/api/state', { headers: A })).json()
+      const tp = (st.providers || []).find((p) => p.name === 'testp')
+      if (tp && ['test-model', 'tool-model'].every((m) => (tp.models || []).includes(m))) break
+      await sleep(150)
+    }
     let x = await post(8788, '/api/groups', A, { name: nm, members: ['testp/test-model', 'testp/tool-model'] })
     const created = !!(x.json && x.json.ok)
     const listed = await (await fetch('http://127.0.0.1:8788/api/groups')).json()

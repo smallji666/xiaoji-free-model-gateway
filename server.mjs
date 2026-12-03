@@ -2390,12 +2390,15 @@ async function mapLimit(items, limit, fn) {
 
 // ── 拉黑复审: "永久拉黑"不是死刑, 是缓刑 ──
 // 厂商常先把模型下架/转收费、过段时间又放回免费池。被拉黑的模型每过 REVIEW_DAYS 天,
-// 网关自动发一条最小请求实测: 200 = 已恢复 -> 解除拉黑(池同步会自动放回 auto);
-// 仍 402/404/收费特征 = 维持拉黑, 更新时间戳, 下个周期再试。
+// 网关自动发一条最小请求实测: 状态码 <400 **且正文通过 chatBodyProblem()** = 已恢复
+// -> 解除拉黑(池同步会自动放回 auto); 200 包错误体/空回答、402/404/收费特征
+// = 维持拉黑, 更新时间戳并留下诊断, 下个周期再试。
 const REVIEW_DAYS = 1
 async function reviewBlocked(changes, at) {
   const tasks = []
   for (const p of CFG.providers) {
+    // 用户已停用的整家不再拿它的 Key 发复审请求；跳过只会让拉黑标记继续留着，不会误解禁。
+    if (p.enabled === false) continue
     if (!p.blocked) continue
     for (const [model, info] of Object.entries(p.blocked)) {
       const since = new Date(info.at || 0).getTime()
@@ -2408,8 +2411,14 @@ async function reviewBlocked(changes, at) {
           const up = await forward(p, { model, max_tokens: 4, messages: [{ role: 'user', content: 'ping' }] }, 30000, key)
           const text = await readBody(up)
           const kind = up.statusCode < 400 ? 'ok' : classifyUpstreamError(up.statusCode, text)
+          // ⚠ 状态码 <400 只说明"它回了话"，不说明"它答出来了"。主链早就有 chatBodyProblem()
+          // 识破 200+{error} / 200+空 body / 200+空 choices+finish_reason=stop，复审原先一次都没复用：
+          // 一个因"已转收费"被拉黑的模型，只要上游回 200 包错误体就会自己把自己放回来，
+          // 还会让防扣费成绩单的数字变小（看起来像自愈）。这里必须在删标记之前拿到正文证据。
+          // ≥400 的 quota/ratelimit/overloaded 是另一条口径，保持原样不动。
+          const problem = kind === 'ok' ? chatBodyProblem(text) : ''
           // ok = 恢复可用; quota/ratelimit/overloaded = 模型还活着且免费, 只是暂时受限 -> 也应解除拉黑放回池
-          if (kind === 'ok' || kind === 'quota' || kind === 'ratelimit' || kind === 'overloaded') {
+          if (!problem && (kind === 'ok' || kind === 'quota' || kind === 'ratelimit' || kind === 'overloaded')) {
             delete p.blocked[model]
             // ⚠ 同时清掉**扫描隔离**，否则池同步的 free 过滤仍会把它排除，
             //   注释「自动解除拉黑放回池」不成立（2026-11-07 修）。
@@ -2420,7 +2429,7 @@ async function reviewBlocked(changes, at) {
             console.log(`[review] ${p.name}/${model}: 解除拉黑 (${kind})`)
           } else {
             info.at = new Date().toISOString() // 仍不可用, 顺延下个复审周期
-            info.reason = `HTTP ${up.statusCode} ${text.slice(0, 100)}`
+            info.reason = problem ? `复审未通过：${problem}（HTTP ${up.statusCode}）` : `HTTP ${up.statusCode} ${text.slice(0, 100)}`
             saveConfig()
           }
         } catch {

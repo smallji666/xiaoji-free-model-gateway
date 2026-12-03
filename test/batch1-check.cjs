@@ -29,12 +29,28 @@ const KEY = 'freegw-batch1-test-key-000000000000'
 let pass = 0, fail = 0
 const ok = (n, cond, d = '') => { if (cond) { pass++; console.log('  PASS ' + n) } else { fail++; console.log('  FAIL ' + n + (d ? '  → ' + d : '')) } }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
-const waitPort = async (port, timeout = 8000) => {
+// ⚠ 同一个沙箱目录会连续起好几个网关（1.5 / 1.2 段），gateway.pid 是"谁最后写谁算"。
+//   waitPort 只认 healthz 有应答 —— 旧进程还没退干净时，新进程 EADDRINUSE 根本没起来，
+//   healthz 却照样回 200，测试就拿着旧实例的状态去断言新用例，偶发红还指向被测代码。
+//   所以这里必须**按 PID 认实例**：healthz 应答 + 沙箱 pid 文件等于刚 spawn 的那个进程。
+const waitGw = async (dir, child, timeout = 10000) => {
   const t0 = Date.now()
+  const pidFile = path.join(dir, 'gateway.pid')
   while (Date.now() - t0 < timeout) {
-    try { await fetch(`http://127.0.0.1:${port}/healthz`); return true } catch { await sleep(150) }
+    try {
+      await fetch(`http://127.0.0.1:${GW_PORT}/healthz`)
+      if (Number(fs.readFileSync(pidFile, 'utf8')) === child.pid) return true
+    } catch {}
+    await sleep(150)
   }
   return false
+}
+// Windows 上 kill('SIGTERM') 是硬杀、不走 exit 钩子，固定 sleep(600) 在冷启动/杀软扫描时不够。
+// 等真正的 exit 事件（带超时兜底，避免真的挂死时无限等）。
+const stopGw = async (child) => {
+  if (!child || child.exitCode !== null || child.signalCode !== null) return
+  child.kill('SIGTERM')
+  await Promise.race([new Promise((r) => child.once('exit', r)), sleep(5000).then(() => null)])
 }
 
 // ── 假上游：能流式吐字，并记录"客户端是否断开" ──
@@ -106,7 +122,7 @@ const api = (p, opt = {}) => fetch(`http://127.0.0.1:${GW_PORT}${p}`, opt)
   const up = await startFakeUpstream()
   const dir = makeSandbox('main')
   const gw = spawnGw(dir)
-  if (!await waitPort(GW_PORT)) { console.log('网关未能启动，测试中止'); process.exit(1) }
+  if (!await waitGw(dir, gw)) { console.log('网关未能启动，测试中止'); process.exit(1) }
   await sleep(500)
 
   console.log('\n── 1.1 /api/state 不再泄 Key ──')
@@ -236,7 +252,7 @@ const api = (p, opt = {}) => fetch(`http://127.0.0.1:${GW_PORT}${p}`, opt)
   {
     const d2 = makeSandbox('conflict', { port: GW_PORT })
     const a = spawnGw(d2)
-    if (!await waitPort(GW_PORT)) { ok('1.5 前置实例启动', false); } else {
+    if (!await waitGw(d2, a)) { ok('1.5 前置实例启动', false); } else {
       const b = spawn(NODE, ['server.mjs'], { cwd: d2, stdio: ['ignore', 'pipe', 'pipe'] })
       let stderr = ''
       b.stderr.on('data', (c) => { stderr += c })
@@ -249,7 +265,7 @@ const api = (p, opt = {}) => fetch(`http://127.0.0.1:${GW_PORT}${p}`, opt)
       ])
       ok('1.5 端口冲突的第二个实例以非零码退出', code === 1, '退出码=' + code)
       ok('1.5 日志给出了明确指引', /已被占用/.test(stderr), stderr.slice(0, 120))
-      a.kill('SIGTERM')
+      await stopGw(a)
     }
   }
 
@@ -258,11 +274,10 @@ const api = (p, opt = {}) => fetch(`http://127.0.0.1:${GW_PORT}${p}`, opt)
     const d3 = makeSandbox('corrupt')
     // 先跑一次让它写出 .prev（原子写会留上一份）
     const g1 = spawnGw(d3)
-    if (!await waitPort(GW_PORT)) { ok('1.2 前置实例启动', false) }
+    if (!await waitGw(d3, g1)) { ok('1.2 前置实例启动', false) }
     else {
       await sleep(400)
-      g1.kill('SIGTERM')
-      await sleep(600)
+      await stopGw(g1)
     }
     // 制造损坏：截断成半截 JSON
     const good = fs.readFileSync(path.join(d3, 'config.json'), 'utf8')
@@ -271,7 +286,7 @@ const api = (p, opt = {}) => fetch(`http://127.0.0.1:${GW_PORT}${p}`, opt)
     let out = ''
     g2.stdout.on('data', (c) => { out += c })
     g2.stderr.on('data', (c) => { out += c })
-    if (!await waitPort(GW_PORT)) { ok('1.2 损坏配置下仍能启动', false) }
+    if (!await waitGw(d3, g2)) { ok('1.2 损坏配置下仍能启动', false) }
     else {
       const st = await (await api('/api/state')).json()
       ok('1.2 启动未崩（损坏配置不致命）', true)
@@ -280,7 +295,7 @@ const api = (p, opt = {}) => fetch(`http://127.0.0.1:${GW_PORT}${p}`, opt)
       ok('1.2 损坏文件已留档', fs.readdirSync(d3).some((f) => f.includes('.corrupt.')), fs.readdirSync(d3).join(','))
       ok('1.2 日志明确说明已备份', /配置解析失败/.test(out), out.slice(0, 200))
     }
-    g2.kill('SIGTERM')
+    await stopGw(g2)
   }
 
   up.close()
