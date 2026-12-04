@@ -4111,6 +4111,9 @@ function expandExplicit(target, active) {
     //   `resolveModelId(p, t)` 会返回 null, 那时再判就晚了, 会掉回 `free` 照发(2026-10-27 实测踩到)。
     //   ②再解析出"最终要发给上游的 id", 拿这个 id 再判一次(覆盖 m 那一层)。
     // ⚠ 必须同时用 isBlocked 和 modelOff: isBlocked 只看自动拉黑, 不看用户取消勾选。
+    //   下面的 fallback 也显式双判 —— 虽然 resolveModelId()→providerModels() 现在已踢掉
+    //   disabledModels, 但那是**间接依赖**: 哪天 resolveModelId 改成直接返回 id,
+    //   "用户明明关了还照发"就会复活(2026-10-27 实测踩过, 回归 test/protocol-test.cjs 守着)。
     const hit = active
       .filter((p) => p.name === pname && !isBlocked(p, t) && !modelOff(p, t))
       .map((p) => {
@@ -4120,9 +4123,9 @@ function expandExplicit(target, active) {
       })
       .filter((c) => !isBlocked(c.ref, c.model) && !modelOff(c.ref, c.model))
     if (hit.length) return hit
-    return active.flatMap((p) => { const id = resolveModelId(p, t); return (id && !isBlocked(p, id)) ? [{ ref: p, model: id }] : [] })
+    return active.flatMap((p) => { const id = resolveModelId(p, t); return (id && !isBlocked(p, id) && !modelOff(p, id)) ? [{ ref: p, model: id }] : [] })
   }
-  return active.flatMap((p) => { const id = resolveModelId(p, t); return (id && !isBlocked(p, id)) ? [{ ref: p, model: id }] : [] })
+  return active.flatMap((p) => { const id = resolveModelId(p, t); return (id && !isBlocked(p, id) && !modelOff(p, id)) ? [{ ref: p, model: id }] : [] })
 }
 
 function pickChain(model, payload) {

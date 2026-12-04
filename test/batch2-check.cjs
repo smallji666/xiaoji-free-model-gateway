@@ -48,7 +48,13 @@ function startFakeUpstream() {
       upHits++
       if (/\/models/.test(req.url)) {
         res.writeHead(200, { 'content-type': 'application/json' })
-        return res.end(JSON.stringify({ object: 'list', data: [{ id: 'test-model' }] }))
+        // ⚠ 启动 3 秒后的目录扫描会按这份列表重排 up 的池子。夹具必须：
+        //   ① 列出 config 里声明的全部三个模型（只列 test-model 会把另两个隔离）；
+        //   ② 每个都带 pricing 全 0 —— judgeFree() 认上游元数据「明确免费」，空白白名单也能放行。
+        //   否则扫描把池子缩成 0，2.6 的 n0（扫描前）与 c（扫描后）跨状态比较就出现 7→3 假红。
+        //   这与 protocol-test 的 /v1/models 夹具同一套路，只是那里叫 test-model / tool-model。
+        const ids = ['test-model', 'stream-model', 'bad-model']
+        return res.end(JSON.stringify({ object: 'list', data: ids.map((id) => ({ id, pricing: { prompt: '0', completion: '0' } })) }))
       }
       let p = {}
       try { p = JSON.parse(body) } catch {}
@@ -229,6 +235,9 @@ const jget = async (p) => (await api(p)).json()
   // ─────────── 2.6 /v1/models 缓存 ───────────
   console.log('\n── 2.6 /v1/models 缓存与失效 ──')
   {
+    // ⚠ 假上游的 /models 夹具已列出全部三个模型且带 pricing=0，目录扫描前后池子一致，
+    //   n0 与 c 可直接比较。不要在这里加"等某个模型消失"的等待 —— 扫描是按免费池重排，
+    //   不是把模型删光；等错方向反而会把「缓存里有 test-model」逼成假红。
     // ⚠ /v1/models 属于"模型 API", 一律要网关 Key（GET /api/* 才免鉴权）—— 不带 Key 会 401
     const models = () => api('/v1/models', { headers: { ...auth } })
     const aRes = await models()

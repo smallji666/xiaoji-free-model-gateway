@@ -3,6 +3,35 @@
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 的结构，
 版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [1.0.6] - 2026-12-04
+
+把测试闸门最后一处时序假红收口，并加固显式模型名的「用户关掉就不调用」判据。产品行为无变化。
+
+### 修复
+
+- **`batch2-check` 2.6「配置改动后缓存立刻失效」偶发红**：沙箱假上游的 `/v1/models` 只回裸 id `test-model`，
+  而 config 里声明了 `test-model / stream-model / bad-model` 三个。启动 3 秒后的目录扫描按 `judgeFree()` 重排池子
+  —— 空白名单下没有「上游元数据明确免费」的证据，三个模型全被隔离。于是扫描前取的 `n0`(7) 与扫描后取的 `c`(3)
+  跨状态比较，全量负载下扫描晚到就必现假红（单跑却绿，最难查的那种）。
+  照 `protocol-test` 的夹具做法修：列出全部三个模型，且每个带 `pricing:{prompt:'0',completion:'0'}`
+  （`judgeFree()` 认上游元数据明确免费），扫描前后池子一致；原断言一个字未改，真失效照样红。连跑 4× **55/0**。
+- **`autostart-check [11]` 红灯结案**：上一轮连红三次不可复现；本轮单跑 5× + 全量 2× 全绿。
+  根因是当时并行做的 spawn 探针（含一个 `&` 后台假服务器）污染环境，不是 guard 缺陷。
+  **无法复现的红不定罪** —— 这条教训已写进项目红线。
+
+### 加固
+
+- **`expandExplicit()` 两处 fallback 显式补 `!modelOff()`**：此前靠 `resolveModelId() → providerModels()`
+  间接排除 `disabledModels`，结果安全但属隐式依赖 —— 哪天 `resolveModelId` 改成直接返回 id，
+  「用户明明关了还照发」就会复活。现在拆前整串判、拆后结果再判，两处 fallback 都显式双判。
+  回归 `test/protocol-test.cjs` 已有「关掉 `routerx/free` 后上游收不到 `free`」的断言，79/0。
+
+### 验收
+
+全量 `npm test` 连续两轮 **878/0**（26 套件，零跳过）；`npm run check`、`npm run secrets`（110 文件 0 命中）、
+`publish-rules-check` 42/0。代理 10808 在本轮自愈（`sing-box.exe`），深检 `proxy.ok=true`、多家上游 200，
+白名单恢复 24 家。
+
 ## [1.0.5] - 2026-12-04
 
 堵上防扣费最后一条会「自己放行」的口子，并修掉两处让测试闸门自己变红的时序问题。零新增运行时文件。
