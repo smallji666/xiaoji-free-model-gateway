@@ -29,8 +29,7 @@
 ### 验收
 
 全量 `npm test` 连续两轮 **878/0**（26 套件，零跳过）；`npm run check`、`npm run secrets`（110 文件 0 命中）、
-`publish-rules-check` 42/0。代理 10808 在本轮自愈（`sing-box.exe`），深检 `proxy.ok=true`、多家上游 200，
-白名单恢复 24 家。
+`publish-rules-check` 42/0。代理链路恢复后深检 `proxy.ok=true`、多家上游 200，白名单恢复 24 家。
 
 ## [1.0.5] - 2026-12-04
 
