@@ -225,6 +225,24 @@ async function post(port, urlPath, headers, body) {
   const text = await r.text()
   return { status: r.status, text, json: (() => { try { return JSON.parse(text) } catch { return null } })() }
 }
+// 读上游 payload 的断言块专用：等到请求**真的被转发出去**。
+// ⚠ 为什么需要（2026-12-05 修）：`lastBody` 是全局的，而网关启动后的池体检 / 入池探活会用 `ping`
+//   打同一个假上游；更要命的是目录刷新窗口里 `tool-model` 会短暂拿不到路由，请求根本到不了上游 ——
+//   此时 `lastBody` 还停在上一条探活的 `[{"role":"user","content":"ping"}]`，于是整组
+//   tool_use / tool_result / functionResponse 断言全红（CI 6 个并发 job 里随机红 2 个，
+//   本机负载低、刷新早就跑完了，所以永远看不到）。
+//   这里每轮先清空 lastBody，直到"200 且上游确实收到多轮消息"为止 —— 断言验的是**转换结果**，
+//   不是"路由此刻可用"；真把块丢了（回归）时，200 + 多轮消息仍然成立，断言照样会红。
+async function postSettled(port, urlPath, headers, body, tries = 8) {
+  let r = null
+  for (let i = 0; i < tries; i++) {
+    lastBody = null
+    r = await post(port, urlPath, headers, body)
+    if (r.status === 200 && lastBody && Array.isArray(lastBody.messages) && lastBody.messages.length > 1) return r
+    await sleep(250)
+  }
+  return r
+}
 let pass = 0, fail = 0
 function check(name, cond, got) {
   if (cond) { pass++; console.log('PASS', name) }
@@ -321,11 +339,11 @@ async function main() {
         ] },
       ],
     }
-    r = await post(8788, '/v1/messages', { ...A, 'anthropic-version': '2023-06-01' }, toolBody)
+    r = await postSettled(8788, '/v1/messages', { ...A, 'anthropic-version': '2023-06-01' }, toolBody)
     const msgs = (lastBody && lastBody.messages) || []
     const asst = msgs.find((m) => m.role === 'assistant')
     const toolMsg = msgs.find((m) => m.role === 'tool')
-    check('tool_use -> assistant.tool_calls（不是被丢掉）', !!asst && Array.isArray(asst.tool_calls) && !!asst.tool_calls[0] && asst.tool_calls[0].function.name === 'get_weather', JSON.stringify(msgs))
+    check('tool_use -> assistant.tool_calls（不是被丢掉）', !!asst && Array.isArray(asst.tool_calls) && !!asst.tool_calls[0] && asst.tool_calls[0].function.name === 'get_weather', r.status + ' ' + JSON.stringify(msgs))
     check('tool_use 的 input 被序列化成 arguments 字符串', !!asst && asst.tool_calls[0].function.arguments === '{"city":"北京"}', asst && JSON.stringify(asst.tool_calls))
     check('同一块里的文本没有跟着丢（"我查一下"仍在）', !!asst && String(asst.content || '').includes('我查一下'), JSON.stringify(asst))
     check('tool_result -> 独立的 role:"tool" 消息', !!toolMsg && toolMsg.tool_call_id === 'toolu_1', JSON.stringify(msgs))
@@ -472,7 +490,7 @@ async function main() {
   // 与 Anthropic 那条同一个错误的两份。额外验证 Gemini 特有的一层: 它用 name 关联调用与响应,
   // 没有 call id, 转成 OpenAI 的 role:"tool" 时必须回填出与前面 tool_calls 一致的 id。
   {
-    r = await post(8788, '/v1beta/models/tool-model:generateContent', { 'x-goog-api-key': GK }, {
+    r = await postSettled(8788, '/v1beta/models/tool-model:generateContent', { 'x-goog-api-key': GK }, {
       tools: [{ functionDeclarations: [{ name: 'get_weather', description: '查天气', parameters: { type: 'object', properties: { city: { type: 'string' } } } }] }],
       contents: [
         { role: 'user', parts: [{ text: '北京天气怎么样' }] },
@@ -485,7 +503,7 @@ async function main() {
     const gtool = gmsgs.find((m) => m.role === 'tool')
     check('functionCall -> assistant.tool_calls（不是被丢掉）', !!gasst && Array.isArray(gasst.tool_calls) && !!gasst.tool_calls[0] && gasst.tool_calls[0].function.name === 'get_weather', JSON.stringify(gmsgs))
     check('functionCall 的 args 被序列化成 arguments 字符串', !!gasst && gasst.tool_calls[0].function.arguments === '{"city":"北京"}', gasst && JSON.stringify(gasst.tool_calls))
-    check('functionResponse -> 独立的 role:"tool" 消息', !!gtool, JSON.stringify(gmsgs))
+    check('functionResponse -> 独立的 role:"tool" 消息', !!gtool, r.status + ' ' + JSON.stringify(gmsgs))
     // 关键: Gemini 没有 call id, 回填的 id 必须与 assistant.tool_calls[0].id **完全一致**,
     // 否则上游会因为"tool_call_id 对不上任何调用"而 400。
     check('回填的 tool_call_id 与前面的 tool_calls 一致', !!gtool && !!gasst && gtool.tool_call_id === gasst.tool_calls[0].id, `tool=${gtool && gtool.tool_call_id} call=${gasst && gasst.tool_calls[0].id}`)
@@ -509,7 +527,7 @@ async function main() {
   // 第四份同类错误。Ollama 的两处差异就地验证: arguments 是对象(要转字符串)、
   // 工具结果用 tool_name 关联(要回填 tool_call_id)。
   {
-    r = await post(8788, '/api/chat', { authorization: 'Bearer ' + GK }, {
+    r = await postSettled(8788, '/api/chat', { authorization: 'Bearer ' + GK }, {
       model: 'tool-model', stream: false,
       messages: [
         { role: 'user', content: '北京天气怎么样' },
@@ -520,7 +538,7 @@ async function main() {
     const omsgs = (lastBody && lastBody.messages) || []
     const oasst = omsgs.find((m) => m.role === 'assistant')
     const otool = omsgs.find((m) => m.role === 'tool')
-    check('assistant 的 tool_calls 没被丢掉', !!oasst && Array.isArray(oasst.tool_calls) && oasst.tool_calls[0].function.name === 'get_weather', JSON.stringify(omsgs))
+    check('assistant 的 tool_calls 没被丢掉', !!oasst && Array.isArray(oasst.tool_calls) && oasst.tool_calls[0].function.name === 'get_weather', r.status + ' ' + JSON.stringify(omsgs))
     check('对象形态的 arguments 被转成 JSON 字符串', !!oasst && oasst.tool_calls[0].function.arguments === '{"city":"北京"}', oasst && JSON.stringify(oasst.tool_calls))
     check('role:"tool" 没有被降级成 user', !!otool, JSON.stringify(omsgs.map((m) => m.role)))
     check('tool_name 回填出与前面一致的 tool_call_id', !!otool && !!oasst && otool.tool_call_id === oasst.tool_calls[0].id, `tool=${otool && otool.tool_call_id} call=${oasst && oasst.tool_calls[0].id}`)
