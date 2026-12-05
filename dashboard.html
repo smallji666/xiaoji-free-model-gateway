@@ -31,13 +31,16 @@
     /* 目录标签的字色。底不在这里 —— 第四轮改成"白底 + 1px 细边框"直接写在 .chip 里
        （见「目录」段）：实心底两版都试过，不是糊成灰墙就是读成一段话。 */
     --chip-fg:#3c4d66;
-    /* ── 字号 4 档 ──
-       2026-09-25 收敛：原来 13 档字号（9/9.5/10/10.5/11/11.5/12/12.5/13/13.5/14/15/19px）里
-       97.7% 的文字挤在 10–11.5px 这 1.5px 区间，而 0.5px 的差人眼分辨不出 —— 结果就是
-       "所有内容一样重、眼睛无处落脚"。层级改由**字重 + 颜色**承担，字号只留 4 档。 */
+    /* ── 字号 5 档（2026-12-05 由 4 档扩为 5 档）──
+       2026-09-25 曾从 13 档收敛到 4 档，靠"字重+颜色"承担层级。但实测 1208 个文本节点里
+       正文两档(10.5/11.5)占 99.4%、卡片标题档(14px)只占 10 个 —— 标题与正文只差 2.5px，
+       层级全靠字重硬撑，整页读起来是"一片小字"。故新增 --fs-h(16px) 专给卡片标题，
+       让"卡标题 > 正文"有真正的字号台阶（16 vs 11.5 = 4.5px），字重仍保留。
+       ⚠ 只加这一档：16px 只用于 .card h2，不动共用 --fs-3（logo/厂商名/配置行名仍 14px）。 */
     --fs-1:10.5px; /* 辅助：label / meta / hint / 徽标 / chip */
     --fs-2:11.5px; /* 正文：描述 / 列表 / 按钮 / 输入 */
-    --fs-3:14px;   /* 标题：卡片标题 */
+    --fs-3:14px;   /* 小标题：logo / 厂商名 / 配置行名 / 弹层 h3 */
+    --fs-h:16px;   /* 卡片标题：.card h2（2026-12-05 新增） */
     --fs-4:21px;   /* 数字：统计条关键值 */
     /* 圆角体系（2026-11-13）：参考 FlClash 的连续曲率观感，把三档整体放大一档。
        只动形状，不动配色/字号/布局；border-radius 不进盒模型，不会连锁两列高度。 */
@@ -63,6 +66,31 @@
   @keyframes rise{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
   .reveal{animation:rise .35s cubic-bezier(.22,.61,.36,1) both}
   @media (prefers-reduced-motion:reduce){*,*:before,*:after{animation-duration:.01ms!important;scroll-behavior:auto!important;transition-duration:.01ms!important}}
+  /* Apple 式 reduced motion ≠ 把反馈全砍掉：去掉位移和弹性，但保留 120ms 的颜色/透明度变化。
+     全局 .01ms 继续兜住所有位移动画；下面只给"可点元素"换成更温和的等价反馈。 */
+  @media (prefers-reduced-motion:reduce){
+    button,.chip.more,.chip.avail,.pgsug-chip,.mchip,.snip-tab,.tab{
+      transition-property:background-color,color,border-color!important;
+      transition-duration:120ms!important;transform:none!important
+    }
+    .reveal,.prow-body{animation:none!important;opacity:1!important;transform:none!important}
+  }
+  /* ── 高对比兜底（2026-12-05，Apple HIG 无障碍页 › Vision）──
+     默认配色是用户拍死的蓝白信号台，一个像素不动；只在系统开启「增加对比度」时，
+     把实算低于 WCAG AA 4.5:1 的辅助文字压深。数字按 WCAG 2.1 从 hex 实算：
+       faint #96a2b5 白底 2.58 → #626f84 白底 5.09 / 页面底 4.70 / field 底 4.56
+       sub   #68758a field 底 4.19 → #5d6a7f field 底 4.91
+       ok    #18864b 浅绿底 4.18 → #157a44 浅绿底 4.88
+       warn  #a96808 浅橙底 4.13 → #9e6107 浅橙底 4.62
+       accent #0c72e7 浅蓝底 4.13 → #0b68d1 浅蓝底 4.82（白底 5.36）
+     三级层级仍成立：text 16.33 > sub 5.48 > faint 5.09。 */
+  @media (prefers-contrast: more){
+    :root{
+      --sub:#5d6a7f; --faint:#626f84;
+      --ok:#157a44; --warn:#9e6107;
+      --accent:#0b68d1; --accent-h:#0957b4;
+    }
+  }
 
   /* ── 顶栏 ─────────────────────────── */
   .topbar{
@@ -114,7 +142,7 @@
   .card.hero{overflow:hidden;background:linear-gradient(116deg,#f8fbff 0%,#eef6ff 100%);border-color:#cfe3fb}
   /* 卡片标题统一带一条发丝分隔线: 一屏十几张卡片时, 靠结构而不是靠颜色来分组 ——
      这是"不能五颜六色, 但也不能只剩一个色"最稳的解法。 */
-  .card h2{position:relative;font-size:var(--fs-3);font-weight:650;letter-spacing:-.018em;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+  .card h2{position:relative;font-size:var(--fs-h);font-weight:650;letter-spacing:-.018em;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
   .card:not(.hero) h2{padding-bottom:8px;border-bottom:1px solid var(--line-soft)}
   .card h2+*{margin-top:9px}
   .card .desc{font-size:var(--fs-2);color:var(--sub);margin-top:6px;line-height:1.6}
@@ -187,7 +215,9 @@
   button:hover:not(.gray):not(.danger):not(.tiny):not(.snip-tab):not(.tab):not(.vbtn){background:var(--accent-h)}
   /* 按压反馈（FlClash 的 Apple 式交互）：transform 不占布局，不影响两列高度；
      排除链与 hover 完全一致，避免变体按钮被误伤。 */
-  button:active:not(.gray):not(.danger):not(.tiny):not(.snip-tab):not(.tab):not(.vbtn){transform:translateY(1px)}
+  /* 按压反馈在 pointerdown 就给，不等 click：80ms 轻微缩放 + 底色压深一档，松手即回弹。
+     transform 不进盒模型，两列高度不受影响；排除链与 hover 完全一致，变体按钮不会被误伤。 */
+  button:not(:disabled):active:not(.gray):not(.danger):not(.tiny):not(.snip-tab):not(.tab):not(.vbtn){transform:scale(.97);background:var(--accent-h);transition-duration:80ms}
   button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
   /* 置灰的按钮必须有明确的视觉反馈, 否则用户会以为是"点了没反应"而不是"这一步不允许"。
      只调透明度和光标, 不动 hover 背景 —— 否则会把主按钮(蓝底)在 disabled 时变成透明。 */
@@ -236,7 +266,12 @@
   /* 按钮内边距收到 9px（2026-09-25）：5 个按钮 × 7 行 = 35 个，是行内最占宽的一块。
      原来 11px 时「长厂商名 + 已拉黑徽标」这种组合会超出行宽，把那一行折成两行 ——
      实测 7 行里只有 gemini 一行 84px，其余 50px，看着像坏了。收 2px 后最长组合仍有 ~15px 余量。 */
-  .prow .pops button{padding:5px 9px;border-color:transparent;background:transparent;color:var(--sub)}
+  /* 字重统一 500（2026-12-05 修 bug）：前 4 颗是 `.small gray`（button.gray 里写了 font-weight:500），
+     「删除」是 `.small danger` —— **button.danger 没写字重**，于是继承了全局 button{font-weight:600}，
+     10 行里 10 个「删除」比旁边四颗重一档，成了首屏最扎眼的词。2026-09-25 那次降噪只统一了颜色、
+     漏了字重，这里补上。⚠ 别改成"删掉 danger 的字重继承"：改这一条就够，动全局会牵连配置片段里的
+     danger 按钮（它们需要 600 来表示"这是破坏性操作"）。 */
+  .prow .pops button{padding:5px 9px;border-color:transparent;background:transparent;color:var(--sub);font-weight:500}
   .prow .pops button.danger{color:var(--sub)}
   .prow:hover .pops button{border-color:var(--line);background:var(--card);color:var(--accent)}
   .prow:hover .pops button:hover{background:var(--accent-bg);border-color:var(--accent-border);color:var(--accent-h)}
@@ -336,7 +371,11 @@
   .catprov:first-child{border-top:none;padding-top:0}
   /* 提示条出现后它就是首个子元素了 —— 第一个 .catprov 不再是 :first-child，上边线要照旧去掉 */
   .warnnote + .catprov{border-top:none}
-  .catprov .hd{display:flex;align-items:center;gap:7px;margin-bottom:2px;line-height:1.25}
+  /* 厂商标题行淡底（2026-12-05）：8 家连成一整片文字流时，只靠发丝线分不清哪几行属于哪家。
+     给标题行一层极淡底色作为每组的锚点 —— 纯 background，不占盒高，两列高度不变。
+     ⚠ 底色只给标题行，不给整个 .catprov —— 后者会变成"8 个灰块"，正是第五轮否决过的方案。 */
+  .catprov .hd{display:flex;align-items:center;gap:7px;margin-bottom:2px;line-height:1.25;
+    margin:0 -6px;padding:4px 6px 2px;background:linear-gradient(90deg,var(--card2),transparent 78%)}
   .catprov .nm{flex:0 1 auto;min-width:0;font-weight:650;font-size:var(--fs-3);letter-spacing:-.02em;color:var(--ink);
     white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   /* 厂商 logo（2026-09-26）：与供应商列表同源（assets/logos/，26 家全有），这里 18px。
@@ -377,8 +416,12 @@
   .chip.more:hover{background:var(--accent-bg)}
   /* 「白名单里还没接入」的 chip 可点（2026-09-25）：点一下把接入信息填进右侧添加表单。
      它和候选行走同一条路径，但语义不同 —— 这些是白名单**已确认**有免费模型的厂商。 */
-  .chip.avail{cursor:pointer;transition:background .12s,color .12s}
+  .chip.avail{cursor:pointer;transition:background .12s,color .12s;display:inline-flex;align-items:center;gap:5px;max-width:100%}
   .chip.avail:hover{background:#e3ecf7;color:var(--accent)}
+  /* 厂商名单独截断（2026-12-05）：chips 里最刺眼的是 "Cloudflare Workers AI(封闭名单, 防止烧穿 neuron 额度)"
+     这类名字 —— 括号里是**数据源的备注**、不是厂商名。JS 已去掉尾部括号，这里再给名字一个
+     上限，超长截断；数字和「免Key」标记放在名字 span 外面，不会被一起截掉。 */
+  .chip.avail .avail-nm{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:150px}
   /* 「免 Key 实测可调用」标记（2026-09-30）：巡检用无 Key 请求真调通过的厂商。
      它是唯一"实测过、且没有账号所以没有扣费通道"的一档 —— 用户看到就知道这家
      连 Key 都不用申请。绿色只给这一个词，不做整块着色（"标记上到几乎每一项就不再是信号"）。 */
@@ -396,6 +439,10 @@
   /* "排除 N" 是背景信息，"几个可用"才是用户扫这一行要看的 —— 用颜色把主次拉开 */
   .catprov .hd .cnt.exlink{margin-left:5px;color:var(--faint);cursor:pointer;text-decoration:none;font-size:var(--fs-1)}
   .catprov .hd .cnt.exlink:hover{color:var(--accent);text-decoration:underline}
+  /* 「已接入」标记（2026-12-05）：目录卡和供应商卡列的是**同一批白名单厂商**，9 家已接入的在两边
+     各出现一次。加一个淡标记把"重复"读成"索引"——用户看到就知道这家在左列能管，不是两处各说一遍。
+     只加标记、不删信息、不改行高（同一行内，flex 有 spacer 兜底）。 */
+  .catprov .hd .cnt.conn{color:var(--faint);font-size:var(--fs-1);font-weight:400;letter-spacing:0}
   /* ── 目录表行（2026-10-17）────────────────────────────────
      参考对象换成 Magpie 的模型选择器：**一行一个模型**，左边名字、右边状态。
      第五轮定的"一个白面 + 发丝行线、层级靠颜色对比"没变，只是把 chips 的
@@ -410,7 +457,9 @@
      比 26px 透气，又不至于像 46px 的客户端列表那样一行只放一个名字。 */
   .mrow{display:flex;align-items:center;gap:10px;height:32px;padding:0 6px 0 22px;border-radius:7px;min-width:0}
   .mrow:hover{background:var(--field)}
-  .mrow .mnm{flex:1 1 auto;min-width:0;font-size:var(--fs-3);color:var(--ink);letter-spacing:-.01em;
+  /* 模型名 11.5px（2026-12-05）：原 14px 与厂商名同号，一屏里清单比标题还抢眼，主次颠倒。
+     降到正文档让厂商名重新是这一组的落点；**行高仍固定 32px**，两列高度不受影响。 */
+  .mrow .mnm{flex:1 1 auto;min-width:0;font-size:var(--fs-2);color:var(--ink);letter-spacing:-.004em;
     white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .mrow .mst{flex:0 0 auto;font-size:var(--fs-1);color:var(--faint);white-space:nowrap}
   /* 「推荐」只靠字重（和第五轮 .chip.rec 同一套口径），不额外加字 */
@@ -441,15 +490,32 @@
   /* 使用记录固定一屏可扫的高度（2026-09-25 回退）：试过放到 840 让 30 条全展开，
      结果左列被这条流水账撑得又长又空，用户反馈"不用那么高"。回到 340 ——
      它本来就是"扫一眼最近有没有异常"的面板，要翻记录去 usage_log.json。 */
-  #usagelist{max-height:340px}
+  /* 340 → 490（2026-12-05）：usgagg 改成"默认 Top3 + 展开"后，汇总区从 5 行文字流缩到 4 行规整行，
+     左列矮了 142~161px、两列失衡。省下的高度还给同一张卡里的流水滚动区 —— 卡片总高不变，
+     用户看到的是"汇总清爽了、流水多露几行"（流水是规整行，不是杂的来源），比去砍右列信息合理。
+     仍是两列平衡的补偿位：以后再动 usgagg / discovcard 的高度，先回来量这里。 */
+  #usagelist{max-height:490px}
   /* 模型分布汇总（2026-10-06）：刻意放在 #usagelist **外面** —— 在里面会跟着流水一起滚走，
      而它要回答的正是"这一屏流水里到底是谁在干活"，必须常驻。空态用 :empty 自动收起，不占高度。 */
-  .usgagg{display:flex;flex-wrap:wrap;gap:5px 16px;margin:1px 0 9px;font-size:var(--fs-2);color:var(--sub)}
+  /* 模型分布汇总重排（2026-12-05）：原版把十几个模型 flex-wrap 成一整片文字流 ——
+     实测最近 30 条聚合出 12 个模型，Top1(9 次) 和末位(1 次) 字号字色完全一样，
+     "谁在干活"反而读不出来，还夹着 nvidia/nvidia/... 重复前缀。改成：
+     ① 一行一个模型、名字与数字分列（和目录表行同一套语言，眼睛能竖着扫）；
+     ② 渐进披露：默认只露 Top3，其余收进「+N 个模型」可点展开，完整清单仍在；
+     ③ 均耗时/失败收进 title，正文只留"名字 + 次数"两件事。
+     ⚠ 高度：竖排行数≈原横排换行数（实测 12 项横排 5 行 → 竖排 Top3+按钮 4 行），
+     两列高度基本不变；展开是用户主动动作，不计入默认版面。 */
+  .usgagg{display:flex;flex-direction:column;align-items:stretch;gap:2px;margin:1px 0 9px;font-size:var(--fs-2);color:var(--sub)}
   .usgagg:empty{display:none}
-  .usgagg .ua{display:inline-flex;align-items:baseline;gap:6px;min-width:0;max-width:100%}
-  .usgagg .ua .nm{color:var(--text);font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:220px}
+  .usgagg .ua{display:flex;align-items:baseline;gap:8px;min-width:0;max-width:100%;line-height:1.5}
+  /* 名字固定 148px 一列（Tabular 对齐），数字跟着右对齐 —— Top1 用字色区分，不靠字号（守 4 档）。 */
+  .usgagg .ua .nm{flex:0 0 148px;min-width:0;color:var(--sub);font-weight:400;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .usgagg .ua.top .nm{color:var(--text);font-weight:600}
   .usgagg .ua .n{color:var(--sub);font-variant-numeric:tabular-nums}
   .usgagg .ua .bad{color:var(--err)}
+  /* 「+N 个模型」是全块唯一的动作，常态淡灰、hover 才给强调色（同 .mrow.more 口径）。 */
+  .usgagg .uamore{align-self:flex-start;color:var(--sub);cursor:pointer;font-weight:500;padding:1px 0}
+  .usgagg .uamore:hover{color:var(--accent)}
   /* 「免费池变动」312px（2026-09-26 第三轮）：目录结构改成"标题行 + 条目行"后，**目录卡在
      1200px 与 1440px 下等高**了（条目行拿回全宽，换行数不再随视口变），右列两个视口的总高差
      就只剩这一项 —— 所以不再需要按视口分档补偿（上一版的 @media 已删）。
@@ -739,6 +805,13 @@
        桌面(1200px)下 candbox 有 455px, 单行放得下, 所以只在窄屏生效 —— 不然 47 行全变两三行, 太乱。 */
     #candbox .vopt{flex-wrap:wrap}
   }
+  /* ── 按下即反馈（2026-12-05）──
+     可点的 chip / 标签与主按钮用同一套语言：pointerdown 给 80ms 轻微缩放，
+     transform 不进盒模型、不改宽高，所以两列高度与窄屏换行都不受影响。 */
+  .chip.more,.chip.avail,.pgsug-chip,.mchip{
+    transition:transform 80ms ease-out,background-color .12s,color .12s,border-color .12s
+  }
+  .chip.more:active,.chip.avail:active,.pgsug-chip:active,.mchip:active{transform:scale(.96)}
 </style>
 </head>
 <body>
@@ -770,7 +843,10 @@
         <div class="kv"><span class="lbl">API Key</span><code id="gkey"></code><button class="small gray" id="keyeye" title="显示/隐藏明文" onclick="toggleKey()">&#128065;</button><button class="small gray" onclick="copyKey()">复制</button></div>
         <div class="kv"><span class="lbl">模型</span><code>auto</code><span class="tag">自动路由 + 失败回退</span></div>
       </div>
-      <p class="hint">也可填 <code>供应商名/模型名</code> 指定来源。Claude 用 <code>/v1/messages</code>、Gemini 用 <code>/v1beta</code>、Ollama 用 <code>/api/chat</code>，同一 Key。</p>
+      <!-- 精简（2026-12-05）：原来把 Claude /v1/messages、Gemini /v1beta、Ollama /api/chat 三条路径
+           全铺在首屏，而「配置片段」弹层里每条都有**更详细的**说明 + 示例命令 —— 首屏这段是重复。
+           这里只留"能指定来源"，路径细节指向下方配置片段（同一信息不在两处各写一遍）。 -->
+      <p class="hint">也可填 <code>供应商名/模型名</code> 指定来源；Claude / Gemini / Ollama 等客户端的接入路径见下方「配置片段」。</p>
       <!-- 手工改过 config.json 时，热重载合并了什么（2026-10-17）。内容由 refresh() 填。 -->
       <div id="cfdrift"></div>
       <div style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap">
@@ -956,6 +1032,7 @@
 <script>
 const $ = (id) => document.getElementById(id)
 let LAST = []      // 已接入的供应商（/api/state）
+let LAST_HOSTS_KEY = ''  // 上一次已接入的 hostname 集合（2026-12-05）：目录卡「已接入」标记据此决定要不要补渲染
 let PRESETS = []   // 服务端每天推导的厂商名单（/api/state.presets）
 // 静态块的"条件请求"状态: r/p 是服务端给的内容版本号(sha1 前 16 位), 缓存是上次拿到的副本。
 // 服务端发现版本未变时回 null, 这里就用缓存 —— 省掉每 8 秒 34KB 重复传输(见 /api/state 注释)。
@@ -1144,6 +1221,14 @@ async function refresh(){
   if (!s || !s.providers) { setLive(false); return }
   setLive(true)
   LAST = s.providers
+  // 已接入集合变化时补渲染目录（2026-12-05）：目录卡里的「已接入」标记依赖 LAST，而目录可能比
+  // LAST 先渲染（两者并发）。只在 hostname 集合**真变了**才重渲染，避免每 8 秒重建 1369px 的目录 DOM。
+  // CAT 是目录的最近一次数据；渲染时机在 refresh 之后也没问题（renderCatalog 只读 LAST）。
+  const hostsKey = (LAST || []).map((p) => { try { return new URL(p.base_url).hostname } catch { return '' } }).sort().join('|')
+  if (hostsKey !== LAST_HOSTS_KEY) {
+    LAST_HOSTS_KEY = hostsKey
+    if (typeof CAT !== 'undefined' && CAT) renderCatalog(CAT)
+  }
   // 记住"用户配置的代理地址"，供下面几处告警文案点名端口用（见 PROXY_ADDR 的注释）。
   if (s.proxyAlive && s.proxyAlive.addr) PROXY_ADDR = s.proxyAlive.addr
   // 记住本轮版本号, 供下次轮询使用
@@ -1380,7 +1465,10 @@ function renderAvailable(w){
     const tip = `${h.source || h.host} · ${h.host}\n白名单里已确认有 ${h.models} 个免费模型，你还没接入。\n点一下把接入信息填进右侧「添加供应商」，填 Key 后点「拉取免费模型」即可。`
       + (h.anon ? `\n\n✅ 免 Key 实测可调用：巡检已用**不带 Key** 的请求调通这家端点${h.anonModel ? `（试通模型 ${h.anonModel}）` : ''} —— 不需要申请 Key，也就不存在扣费通道。接入时 Key 随便填一个占位符即可。` : '')
       + (pr && pr.apiBase ? `\n无 Key 巡检探到的可用路径：${pr.apiBase}` : '')
-    return `<span class="chip avail" data-act="pick-avail" data-host="${esc(h.host)}" role="button" tabindex="0" title="${esc(tip)}">${esc(h.source)} <b style="color:var(--accent);font-weight:600">${h.models}</b>`
+    // 厂商名里 "(封闭名单, 防止烧穿 neuron 额度)" 这类括号是**数据源给用户的备注**、不是名字的一部分，
+    // 铺在 chip 上就成了最刺眼的一长串（2026-12-05）；完整名仍在 title 里，信息没丢。
+    const srcName = String(h.source || h.host).replace(/\s*[（(][^）)]*[）)]\s*$/, '').trim()
+    return `<span class="chip avail" data-act="pick-avail" data-host="${esc(h.host)}" role="button" tabindex="0" title="${esc(tip)}"><span class="avail-nm">${esc(srcName)}</span> <b style="color:var(--accent);font-weight:600">${h.models}</b>`
       + (h.anon ? `<span class="anonmark" title="巡检已用无 Key 请求实测调通这家端点 —— 免 Key 即可用，不需要申请 Key，也就不存在扣费">免Key</span>` : '')
       + `</span>`
   }).join('')
@@ -1731,7 +1819,7 @@ function renderProviders(){  const el = $('plist'); el.innerHTML = ''
       return m ? Date.now() - new Date(m[1]).getTime() : null
     })() : null
     const errHtml = p.lastError
-      ? `<div class="errline">${esc(humanErr(p.lastError))}${(errAgeMs != null && errAgeMs > 6 * 3600000) ? `<span class="staleerr" title="这条报错之后该厂商一直没有成功过, 所以它一直挂在卡片上 —— 不代表现在仍在故障">· ${fmtAgo(errAgeMs)}前的记录，可能已过时</span>` : ''}</div>`
+      ? `<div class="errline">${esc(humanErr(p.lastError))}${(errAgeMs != null && errAgeMs > 6 * 3600000) ? `<span class="staleerr" title="这条报错之后该厂商一直没有成功过, 所以它一直挂在卡片上 —— 不代表现在仍在故障">· ${fmtAgo(errAgeMs)}的记录，可能已过时</span>` : ''}</div>`
       : ''
     // 成败数（2026-09-26）：主信息位给**最近 7 天**（服务端 /api/state 的 p.recent，口径同
     // 「模型使用记录」卡头）；p.ok / p.err 是全期累计（含早期调试），降级进 title。
@@ -1785,18 +1873,18 @@ function renderProviders(){  const el = $('plist'); el.innerHTML = ''
       </div>`
     el.appendChild(div)
   })
-  // 总览: 只报非零项, 全正常时就是一句"7 家正常" —— 不铺陈、不占版面
+  // 总览（2026-12-05 精简）：**只报异常项** —— "N 正常"是默认态、且每行徽标已经写了，
+  // 在卡头再数一遍既重复又没信息量（用户要的是"有几家不对劲"）。全正常时给一句"全部正常"。
   const s = $('provsum')
   if (s) {
     const n = LAST.length
     const parts = []
-    if (PROV_STAT.ok) parts.push(`${PROV_STAT.ok} 正常`)
     if (PROV_STAT.warn) parts.push(`${PROV_STAT.warn} 有失败`)
     if (PROV_STAT.idle) parts.push(`${PROV_STAT.idle} 近期未用`)
     if (PROV_STAT.cd) parts.push(`${PROV_STAT.cd} 冷却`)
     if (PROV_STAT.err) parts.push(`${PROV_STAT.err} 不可用`)
     if (PROV_STAT.off) parts.push(`${PROV_STAT.off} 停用`)
-    s.textContent = `${n} 家 · ${parts.join(' · ')}`
+    s.textContent = parts.length ? `${n} 家 · ${parts.join(' · ')}` : `${n} 家 · 全部正常`
   }
   restoreOpenBoxes(el)   // 重绘后恢复用户展开的「不在免费池」明细
 }
@@ -1861,6 +1949,7 @@ function onAct(act, el, ev){
     case 'view': return switchView(el.dataset.view || 'dash')
     case 'pick-preset': return pickPreset(el.dataset.name || '')
     case 'avail-all': AVAIL_OPEN = true; return renderAvailable(LAST_WL)
+    case 'agg-all': AGG_OPEN = !AGG_OPEN; return renderAgg()
     case 'cand-all': CAND_OPEN = !CAND_OPEN; return renderCandidates(LAST_WL)
     case 'pick-candidate': return pickCandidate(el.dataset.host || '')
     case 'pick-avail': return pickAvail(el.dataset.host || '')
@@ -1917,6 +2006,7 @@ document.addEventListener('keydown', (e) => {
   // ⚠ pick-candidate / pick-avail 原来漏在这张表外：两处都有 role=button + tabindex=0，
   //   键盘能聚焦却按不动，等于给了个假承诺。补上（2026-09-25）。
   if (el.dataset.act === 'toggle-box' || el.dataset.act === 'pick-preset' || el.dataset.act === 'avail-all' ||
+      el.dataset.act === 'agg-all' ||
       el.dataset.act === 'pick-candidate' || el.dataset.act === 'pick-avail' ||
       el.dataset.act === 'expand-cat' || el.dataset.act === 'collapse-cat' || el.dataset.act === 'copy-text') {
     e.preventDefault()
@@ -2341,6 +2431,11 @@ function renderCatalog(cat){
   CAT = cat
   $('catmeta').textContent = `· 扫描 ${fmtShort(cat.updated_at)}`
   const el = $('catalog'); el.innerHTML = ''
+  // 已接入判断（2026-12-05）：目录卡和供应商卡是同一批厂商的两个视角。用 base_url 的 hostname
+  // 和已接入列表(LAST)比对，给已接入的加个淡标记（和 renderAvailable 的 used 集合同一套口径）。
+  // ⚠ LAST 可能比目录晚到（refresh 与 loadCatalogOnce 并发）→ 首次可能没标记，refresh() 里会补渲染。
+  const usedHosts = new Set((LAST || []).map((p) => { try { return new URL(p.base_url).hostname } catch { return '' } }))
+  const isConn = (p) => { try { return usedHosts.has(new URL(p.base_url).hostname) } catch { return false } }
   // 同因失败合并成卡头一条（2026-09-26）：代理没开时 5 家的行内是**同一句** 24 字
   // 「代理未启动（<代理地址>）· 5 分钟后自动补扫」，重复 5 遍 → 整卡是一堵重复文字墙，
   // 而真正要看的"哪几家"反被淹掉。同一原因在卡头说一次，行内只留 4 个字的短状态。
@@ -2425,6 +2520,7 @@ function renderCatalog(cat){
     d.innerHTML = `<div class="hd">`
       + vlogoHtml(p)
       + `<span class="nm" title="${esc(p.label)}">${esc(p.label)}</span>`
+      + (isConn(p) ? `<span class="cnt conn" title="这家已在左列「供应商」卡接入；这里列的是白名单声明的免费模型，可对照看还有哪些没启用">已接入</span>` : '')
       + `<span class="spacer"></span>`
       + (noModels
         ? (p.total === 0
@@ -2449,6 +2545,34 @@ const CHG_LABEL = { added:'新增免费', removed:'移出免费池', promo_start
 // 的面板，不是日志检索工具。真要定位某一次调用，用请求 ID 走 /api/usage?id=，或直接看
 // usage_log.json —— 日志本身仍保留 2000 条，只是不把检索界面搬到页面上。
 const UG_LIMIT = 30
+// 模型分布汇总的展开态（2026-12-05）。默认收起只露 Top3 —— 默认版面里"谁在干活"一眼可见，
+// 完整清单要用户主动点才铺开，不占常驻高度。展开态不落盘：这是浏览偏好，不是配置。
+let AGG_OPEN = false
+let LAST_AGG = []
+const AGG_TOP = 3
+function renderAgg(){
+  const box = $('usgagg'); if (!box) return
+  if (!LAST_AGG.length){ box.innerHTML = ''; return }
+  const shown = AGG_OPEN ? LAST_AGG : LAST_AGG.slice(0, AGG_TOP)
+  const more = LAST_AGG.length - shown.length
+  const cleanNm = (k) => {
+    // provider/model 里 provider 重复（nvidia/nvidia/xxx、nvidia/minimax/minimax-xxx）时只留一层，
+    // 让 148px 的名字列用来装真正的模型名，而不是重复的前缀。
+    const p = String(k).split('/')
+    if (p.length > 2 && p[0] === p[1]) p.shift()
+    return p.join('/')
+  }
+  box.innerHTML = shown.map(([k, a], i) => {
+    const bad = a.n - a.ok
+    const avg = a.msN ? Math.round(a.ms / a.msN) : 0
+    return `<span class="ua${i === 0 ? ' top' : ''}" title="${esc(k)}：${a.n} 次调用，成功 ${a.ok}，失败 ${bad}${avg ? `，平均 ${fmtMs(avg)}` : ''}">`
+      + `<span class="nm">${esc(cleanNm(k))}</span><span class="n">${a.n} 次</span>`
+      + `</span>`
+  }).join('')
+    + (more > 0
+      ? `<span class="uamore" data-act="agg-all" role="button" tabindex="0" title="展开全部 ${LAST_AGG.length} 个模型的调用分布；按次数排序，TOP1 在最上面">+${more} 个模型</span>`
+      : (AGG_OPEN ? `<span class="uamore" data-act="agg-all" role="button" tabindex="0" title="收起，只看 TOP${AGG_TOP}">收起</span>` : ''))
+}
 async function loadUsage(){
   let r; try { r = await api('/api/usage?limit=' + UG_LIMIT) } catch { return }
   const list = (r && r.records) || []
@@ -2483,15 +2607,8 @@ async function loadUsage(){
     a.n++; if (c.ok) a.ok++; if (c.ms) { a.ms += c.ms; a.msN++ }
     agg.set(k, a)
   }
-  $('usgagg').innerHTML = [...agg.entries()].sort((a, b) => b[1].n - a[1].n).map(([k, a]) => {
-    const bad = a.n - a.ok
-    const avg = a.msN ? Math.round(a.ms / a.msN) : 0
-    return `<span class="ua" title="${esc(k)}：${a.n} 次调用，成功 ${a.ok}，失败 ${bad}${avg ? `，平均 ${fmtMs(avg)}` : ''}">`
-      + `<span class="nm">${esc(k)}</span><span class="n">${a.n} 次</span>`
-      + (bad ? `<span class="bad">${bad} 失败</span>` : '')
-      + (avg ? `<span class="n">均 ${fmtMs(avg)}</span>` : '')
-      + `</span>`
-  }).join('')
+  LAST_AGG = [...agg.entries()].sort((a, b) => b[1].n - a[1].n)
+  renderAgg()
   $('usagelist').innerHTML = list.map((c) => {
     // 单行三段: 时间 / 成败 / 厂商 模型 (原因)。kpi 只留一个: 总耗时已能代表这一次调用有多快,
     // 再加首字会让一行尾端挤两个 ms —— 用户原话是"重复了吧"。
@@ -2526,21 +2643,46 @@ async function loadChanges(){
   let r; try { r = await api('/api/changes') } catch { return }
   const list = (r && r.changes) || []
   if (!list.length) { $('changes').innerHTML = ''; return syncChgCard() }
-  $('chgmeta').textContent = `共 ${list.length} 条，显示最近 50 条`
-  $('changes').innerHTML = list.slice(0, 50).map(c => {
-    // 单行显示: 中间那段独占剩余宽度、超长省略号截断, 完整内容挂 title
+  const raw = list.slice(0, 50)
+  // 合并例行「路由池同步」（2026-12-05）：它是**每轮同步、每家厂商记一条**的过程留痕，
+  // 实测 50 条里占 18 条(36%)，且同一厂商同一数量反复出现（Kilo Code 15 个模型 ×3）——
+  // 真正有信息量的变动（新增/移出/隔离/恢复）被它稀释。把**连续且同一时间戳**的多条合成一条
+  // "2 家厂商（openrouter 14 · Kilo Code 16）"，减少行数但不丢信息（完整清单在 title）。
+  const rows = []
+  for (const c of raw) {
+    const prev = rows[rows.length - 1]
+    if (c.type === 'pool_sync' && prev && prev.type === 'pool_sync' && prev.at === c.at) prev._syncs.push(c)
+    else rows.push({ ...c, _syncs: c.type === 'pool_sync' ? [c] : null })
+  }
+  $('chgmeta').textContent = `共 ${list.length} 条，最近 ${raw.length} 条（例行同步已合并）`
+  $('changes').innerHTML = rows.map(c => {
+    const label = esc(c.label || c.provider || '')
+    // ① 合并行：一行说清"几家厂商 + 各自多少模型"；单条时退回原来的 "厂商 N 个模型"
+    if (c._syncs) {
+      const parts = c._syncs.map(s => {
+        const n = (String(s.note || '').match(/[（(](\d+)\s*个模型[）)]/) || [])[1] || ''
+        return `${esc(s.label || s.provider || '')}${n ? ` ${n}` : ''}`
+      })
+      const bd = c._syncs.length === 1
+        ? `<b>${label}</b> <span class="nt">${esc((parts[0] || '').replace(c.label || c.provider || '', '').trim())}</span>`
+        : `<b>${c._syncs.length} 家厂商</b> <span class="nt">${parts.join(' · ')}</span>`
+      const tip = c._syncs.map(s => `${fmtTime(s.at)} · 路由池同步 · ${s.label || s.provider || ''} ${s.model || ''}${s.note ? ' · ' + s.note : ''}`).join('\n')
+      return `
+    <div class="chg">
+      <span class="tm">${fmtTime(c.at)}</span>
+      <span class="tag pool_sync">路由池同步</span>
+      <span class="bd" title="${esc(tip)}">${bd}</span>
+    </div>`
+    }
+    // ② 隔离说明收进 title（2026-12-05）：每条隔离都带整句"已接入但本次未出现在免费池，自动隔离"，
+    // 9 条隔离就印 9 遍。行里只留 厂商 + 模型，完整解释 hover 可见 —— 和 pool_sync 的 note 同一口径。
     const tip = `${fmtTime(c.at)} · ${CHG_LABEL[c.type] || c.type} · ${c.label || c.provider} ${c.model || ''}` + (c.note ? ` · ${c.note}` : '')
-    // pool_sync 的 note 是固定长句「auto 路由池已同步为免费目录(19 个模型)」—— 正文只留
-    // 「19 个模型」这个要点，完整句仍在 title 里（信息一点没丢，只是别让过程留痕盖过结果事件）。
-    // ⚠ 括号必须**半角全角都收**（2026-10-04 踩到）：我按全角 `（` 写正则，而服务端实际输出的是
-    //   半角 `(` → 匹配不上 → 静默回退到完整长句，看起来"改了没生效"。**别假设字符串格式，看实际值**。
-    const syncN = c.type === 'pool_sync' ? (String(c.note || '').match(/[（(](\d+ 个模型)[）)]/) || [])[1] : ''
-    const noteTxt = syncN || c.note || ''
+    const showNote = c.type === 'quarantine' ? '' : (c.note || '')
     return `
     <div class="chg">
       <span class="tm">${fmtTime(c.at)}</span>
       <span class="tag ${c.type}">${CHG_LABEL[c.type] || c.type}</span>
-      <span class="bd" title="${esc(tip)}"><b>${esc(c.label || c.provider)}</b> <span class="mdl">${esc(c.model)}</span> <span class="nt">${esc(noteTxt)}</span></span>
+      <span class="bd" title="${esc(tip)}"><b>${label}</b> <span class="mdl">${esc(c.model || '')}</span> <span class="nt">${esc(showNote)}</span></span>
     </div>`}).join('')
   syncChgCard()
 }
