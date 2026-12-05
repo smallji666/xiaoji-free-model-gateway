@@ -4721,7 +4721,13 @@ function markOk(p, modelId, keyIdx = -1, opts = {}) {
 // 同时记**模型级**: 同一家的模型速度可以差一个数量级(gemini-flash-lite vs gemini-3.8-flash,
 // gemma-4-26b vs nemotron-550b), 只有供应商级会让同家所有模型分数完全相同、排不出高下。
 function recordLatency(p, ms, modelId) {
-  if (!ms || ms <= 0) return
+  // ⚠ 只丢"根本没有测量值"的样本，**不丢 0ms**（2026-12-05 修）。原来写 `if (!ms || ms <= 0) return`，
+  //   把首字节 <1ms 的样本当成"没测到"扔掉 —— 而 `Date.now()` 只有 1ms 分辨率，回环/同城极快的
+  //   上游真的会测出 0ms。后果不是"少一个样本"：这类厂商的 modelLatN 会长期停在 0，
+  //   于是 pickChain 的"速度"项永远按无样本打折，`adaptiveHeadMs` 也永远学不到它快
+  //   （正是上面注释说的"一个样本不能定排名"反过来变成"永远没样本"）。
+  //   0ms 是"比 1ms 还快"的真实测量，记下来才对；`undefined`/负数才是脏数据。
+  if (!Number.isFinite(ms) || ms < 0) return
   p.latency = p.latency ? Math.round(p.latency * 0.7 + ms * 0.3) : Math.round(ms)
   p.lastTtfb = Math.round(ms)
   p.latN = (p.latN || 0) + 1

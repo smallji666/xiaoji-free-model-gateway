@@ -64,19 +64,26 @@ const up = http.createServer((req, res) => {
     }
     const hang = (m.includes('hang-8b') && hangMode) || (m.includes('alone-8b') && aloneHang)
     if (hang) { hanging.add(res); return }   // 挂住: 一个字节都不回
-    if (p.stream) {
-      res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' })
-      res.write(`data: ${JSON.stringify({ id: 'x', object: 'chat.completion.chunk', model: m, choices: [{ index: 0, delta: { role: 'assistant', content: 'OK' }, finish_reason: null }] })}\n\n`)
-      res.write(`data: ${JSON.stringify({ id: 'x', object: 'chat.completion.chunk', model: m, choices: [{ index: 0, delta: { content: ' done' }, finish_reason: 'stop' }], usage: { total_tokens: 3 } })}\n\n`)
-      res.write('data: [DONE]\n\n')
-      return res.end()
-    }
-    res.writeHead(200, { 'content-type': 'application/json' })
-    res.end(JSON.stringify({
-      id: 'x', object: 'chat.completion', model: m,
-      choices: [{ index: 0, message: { role: 'assistant', content: 'OK' }, finish_reason: 'stop' }],
-      usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
-    }))
+    // ⚠ 正常响应先等 3ms 再回（2026-12-05 修，CI 每次随机红一个 job 的真根因）：
+    //   回环往返常常 <1ms，而网关算首字节用的是 `Date.now()`（1ms 分辨率）—— Linux 上
+    //   首字节直接被测成 **0ms**，于是 modelLatN 攒不满 3 个样本，`adaptiveHeadMs` 的
+    //   `!ms` 分支回落 15 秒，"有退路收紧到 6s"那三条断言全红（实测发 8 次只记到 2 个）。
+    //   真实上游不可能 0ms TTFB，所以补 3ms 是让夹具**更接近真实**，不是绕过断言。
+    setTimeout(() => {
+      if (p.stream) {
+        res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' })
+        res.write(`data: ${JSON.stringify({ id: 'x', object: 'chat.completion.chunk', model: m, choices: [{ index: 0, delta: { role: 'assistant', content: 'OK' }, finish_reason: null }] })}\n\n`)
+        res.write(`data: ${JSON.stringify({ id: 'x', object: 'chat.completion.chunk', model: m, choices: [{ index: 0, delta: { content: ' done' }, finish_reason: 'stop' }], usage: { total_tokens: 3 } })}\n\n`)
+        res.write('data: [DONE]\n\n')
+        return res.end()
+      }
+      res.writeHead(200, { 'content-type': 'application/json' })
+      res.end(JSON.stringify({
+        id: 'x', object: 'chat.completion', model: m,
+        choices: [{ index: 0, message: { role: 'assistant', content: 'OK' }, finish_reason: 'stop' }],
+        usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
+      }))
+    }, 3)
   })
 })
 
@@ -227,11 +234,10 @@ async function main() {
   // ══ 三、首字节超时: 有退路才敢早放弃 ══
   console.log('\n【三】首字节超时（有退路收紧到 ~6s，没退路保持 15s）')
   // 先用成功请求把 hango/hang-8b 的实测 TTFB 学出来(样本 <3 不启用收紧)。
-  // ⚠ 不能写死"发 3 次就够"（2026-12-05 修，CI 全红根因之一）：recordLatency 里
-  //   `if (!ms || ms <= 0) return` 会丢掉首字节恰好 0ms 的样本 —— 假上游就在本机，快机器上
-  //   偶尔真的测得 0ms，于是 3 次只记到 2 个，后面"有退路收紧到 6s"的三条断言全红
-  //   （CI node22 实测 17 通过 / 3 失败；本机与 CI node18 却是绿的，属于夹具前置条件不稳）。
-  //   改成"发到达标为止"，把前置条件做成确定的；8 次仍不达标照旧硬失败，不掩盖真问题。
+  // ⚠ 不写死"发 3 次就够"（2026-12-05 修）：TTFB 是可测量性最脆弱的一环 —— 假上游哪怕
+  //   偶尔有一次测成 0ms（`Date.now()` 只有 1ms 分辨率），样本就少一个，后面"有退路收紧到
+  //   6s"的三条断言会连带全红。现已从两头加固（假上游补 3ms、recordLatency 不再丢 0ms），
+  //   这里再"发到达标为止"兜一层；8 次仍不达标照旧硬失败，不掩盖真问题。
   let hg = {}
   for (let i = 0; i < 8; i++) {
     await chat('hango/hang-8b', true)

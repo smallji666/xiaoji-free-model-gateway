@@ -6,19 +6,26 @@
 ## [1.0.8] - 2026-12-05
 
 修 CI：GitHub Actions 的 5 个 job（ubuntu node 18/20/22、windows node 22、macos node 22）**长期全红**，
-而本机一直 878/0。拉回真实日志后定位到 4 处「测试自身只在 Windows 成立」，**产品代码零改动**。
+而本机一直 878/0。拉回真实日志后定位到 4 处「测试自身只在 Windows 成立」+ 1 处**真实的首字节采样缺陷**。
 
 ### 修复
 
+- **首字节 0ms 的样本被当成"没测到"扔掉**（`server.mjs` 的 `recordLatency`）：原判据是
+  `if (!ms || ms <= 0) return`，而算首字节用的是 `Date.now()`（1ms 分辨率）—— 回环/同城极快的
+  上游真的会测出 0ms。后果不是"少一个样本"：这类厂商的 `modelLatN` 会长期停在 0，`pickChain` 的
+  "速度"项永远按无样本打折、`adaptiveHeadMs` 也永远学不到它快（注释里那句"一个样本不能定排名"
+  反过来变成了"永远没样本"）。改成 `if (!Number.isFinite(ms) || ms < 0) return`：只丢脏数据，
+  0ms 是"比 1ms 还快"的真实测量。**这是本轮唯一的运行时行为改动**（只会让极快厂商的延迟估计更准）。
 - **`wl-freshness-check` 在 Linux/macOS 全场景失败**：收尾用的是 `taskkill`（Windows 专有命令），
   在类 Unix 上 `execSync` 抛 ENOENT 被 `catch` 吞掉 → 网关**根本没退出** → 下一个场景撞 `EADDRINUSE`
   （`server.on('error')` 打一行 `[fatal]` 后 `exit 1`）→ `waitRe` 永远等不到，25s 超时。
   表现为场景 2~5 全红、耗时从 8s 涨到 102s。改成 `kill('SIGKILL')` 优先、Windows 再补 `taskkill`
   （与 `stale-source-check` 同一写法）。本地对照实验（把 kill 换成空操作）复现了同样的 7 红。
-- **`fail-path-check` 首字节样本不足**：`recordLatency` 里 `if (!ms || ms <= 0) return` 会丢掉首字节
-  恰好 0ms 的样本，假上游就在本机、快机器上偶尔真的测得 0 → 发 3 次只记到 2 个样本 → 「有退路收紧到 6s」
-  的三条断言连带全红（CI node22 实测 17 通过 / 3 失败）。改成循环发到达标为止（上限 8 次），
-  达不到仍硬失败。
+- **`fail-path-check` 首字节样本不足**：假上游就在本机，回环往返 <1ms，Linux 上首字节直接被测成
+  **0ms** → 样本攒不满 3 个 → 「有退路收紧到 6s」的三条断言连带全红（实测发 8 次只记到 2 个，
+  且**每次 CI 随机红一个 job**、本机 Windows 却一直绿 —— 因为 Windows 的计时粒度更粗，测不到 0ms）。
+  两头加固：假上游正常响应先等 3ms（真实上游不可能 0ms TTFB，是让夹具更接近真实），
+  加上面那条 `recordLatency` 修复；再把预热改成"发到达标为止"（上限 8 次）兜底。
 - **`autostart-check` 在类 Unix 挂 2 条**：断言 `sh.Run` 的三个参数必须是 `D:\…` 这种 Windows 绝对路径、
   痕迹日志必须是 `logs\autostart.log`。开机自启是 Windows 专有功能，生成器在类 Unix 上输出 POSIX 路径
   是**正确行为**。新增 `checkWin()`：非 Windows 打印 `⊘ …（跳过）` 并计入 `skipped`，
