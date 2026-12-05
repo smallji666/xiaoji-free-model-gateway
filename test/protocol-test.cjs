@@ -250,6 +250,21 @@ async function main() {
   console.log(`被测网关已就绪(用时 ${up}ms)`)
   const A = { authorization: 'Bearer ' + GK }
 
+  // ⚠ 只等 /healthz 不够（2026-12-05 修，CI 随机红 2/6 个 job 的根因）：网关启动后的目录扫描
+  //   会按上游 `/v1/models` 的真实结果重排 testp 的池，扫描期间还会**用 `ping` 做入池探活**。
+  //   扫描没落定时发 `model: 'tool-model'` 会被判"没有这个模型"，请求根本到不了假上游 ——
+  //   于是 `lastBody` 还停在探活那条 `[{"role":"user","content":"ping"}]`，整组工具转换断言全红
+  //   （`got: [{"role":"user","content":"ping"}]` 就是这个形状；本机扫描快，永远看不到）。
+  //   这里按**实际池内容**等落定（与下面"路由组"那段同一口径），超时后照样继续断言，
+  //   真有模型被误剔出池时仍然会红。
+  for (let i = 0; i < 120; i++) {
+    let st = null
+    try { st = await (await fetch('http://127.0.0.1:8788/api/state', { headers: A })).json() } catch {}
+    const tp = st && (st.providers || []).find((p) => p.name === 'testp')
+    if (tp && ['test-model', 'tool-model'].every((m) => (tp.models || []).includes(m))) break
+    await sleep(150)
+  }
+
   // OpenAI 基线
   let r = await post(8788, '/v1/chat/completions', A, { model: 'auto', messages: [{ role: 'user', content: 'hi' }] })
   check('openai non-stream', r.json && r.json.choices && r.json.choices[0].message.content === '你好世界', r.text)

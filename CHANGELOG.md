@@ -16,6 +16,11 @@
   "速度"项永远按无样本打折、`adaptiveHeadMs` 也永远学不到它快（注释里那句"一个样本不能定排名"
   反过来变成了"永远没样本"）。改成 `if (!Number.isFinite(ms) || ms < 0) return`：只丢脏数据，
   0ms 是"比 1ms 还快"的真实测量。**这是本轮唯一的运行时行为改动**（只会让极快厂商的延迟估计更准）。
+- **`protocol-test` 只等 `/healthz` 就开跑**：网关启动后的目录扫描会按上游 `/v1/models` 重排 `testp`
+  的池，扫描期间还会**用 `ping` 做入池探活**。扫描没落定时发 `model: 'tool-model'` 会被判"没有这个模型"，
+  请求根本到不了假上游 —— 于是 `lastBody` 还停在探活那条 `[{"role":"user","content":"ping"}]`，
+  整组 tool_use / tool_result / functionResponse 转换断言全红（实测 6 个并发 job 里随机红 2 个，
+  本机扫描快所以永远看不到）。改为**按实际池内容等落定**（与文件里"路由组"那段同一口径）。
 - **`wl-freshness-check` 在 Linux/macOS 全场景失败**：收尾用的是 `taskkill`（Windows 专有命令），
   在类 Unix 上 `execSync` 抛 ENOENT 被 `catch` 吞掉 → 网关**根本没退出** → 下一个场景撞 `EADDRINUSE`
   （`server.on('error')` 打一行 `[fatal]` 后 `exit 1`）→ `waitRe` 永远等不到，25s 超时。
