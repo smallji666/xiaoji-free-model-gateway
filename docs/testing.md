@@ -65,7 +65,9 @@ CI 跑 5 个 job：`ubuntu` × node 18/20/22、`windows` × node 22、`macos` ×
 - **Windows 专有的断言要显式跳过，不能硬失败。** 目前只有 `autostart-check.cjs` 里的 2 条（`sh.Run` 三个参数是不是 `D:\…` 这种 Windows 绝对路径、痕迹日志是不是 `logs\autostart.log`）—— 开机自启是 Windows 专有功能，生成器在类 Unix 上输出 POSIX 路径是**正确行为**。它们用 `checkWin()` 包着，非 Windows 打印 `⊘ …（跳过：Windows 专有）` 并计入 `skipped`，不计通过也不计失败。结构/转义/配平这类平台无关的字节断言仍然全平台跑。
 - **不要用 `taskkill` 收尾而不加平台判断。** 它只在 Windows 存在，`execSync` 在 Linux/macOS 上抛 ENOENT 被 `catch` 吞掉 = 进程根本没退出，下一个场景撞 `EADDRINUSE`，全套红（2026-12-05 的 CI 全红就是 `wl-freshness-check` 这一处）。写法统一为 `try { p.kill('SIGKILL') } catch {}`，Windows 再补一发 `taskkill`。
 - **夹具前置条件要"发到达标为止"，不要写死次数。** 例：`fail-path-check` 需要该模型有 ≥3 个首字节样本才启用收紧，而 `recordLatency` 会丢掉 0ms 的样本，快机器上发 3 次可能只记到 2 个 → 后面三条断言连带全红。改成循环发到 ≥3（上限 8 次）即可，达不到仍硬失败。
+- **断言"上游收到了什么"时，不能只信一个全局变量。** 网关启动后的池体检 / 入池探活会用 `ping` 打同一个假上游，目录刷新窗口里显式点名的模型还会短暂拿不到路由 —— 两者都会让 `lastBody` 变成"上一条探活"而不是"被测请求"。`protocol-test` 的 `postSettled()` 是标准写法：每轮先清空 `lastBody`，直到 200 **且**上游确实收到多轮消息才断言。
 - **开发脚本的版本闸门不要挡在 `--list` 前面。** `make-dist.cjs` 需要 Node ≥ 20.15（`zlib.crc32`），但 `--list` 只算清单不压包；闸门放在前面会让 Node 18 上连"看看会进包哪些文件"都 exit 1，而 `startup-files-check` 正靠它守便携包白名单。
+- **判"是不是偶发红"要看它出现在哪个形态下。** 同一份代码，`node test/run-all.cjs > out.txt`（stdout 是文件，Node 同步写）全绿，而 `| tee`（stdout 是管道，Node 异步写）就红 —— 时序敏感的套件会被这个差别放大。复现偶发红时，让 CI 的写法与本地一致，否则永远复现不出来。
 
 ## 本机组（需 8787 + Edge）
 

@@ -20,7 +20,10 @@
   的池，扫描期间还会**用 `ping` 做入池探活**。扫描没落定时发 `model: 'tool-model'` 会被判"没有这个模型"，
   请求根本到不了假上游 —— 于是 `lastBody` 还停在探活那条 `[{"role":"user","content":"ping"}]`，
   整组 tool_use / tool_result / functionResponse 转换断言全红（实测 6 个并发 job 里随机红 2 个，
-  本机扫描快所以永远看不到）。改为**按实际池内容等落定**（与文件里"路由组"那段同一口径）。
+  本机扫描快所以永远看不到）。两层修：① 开头**按实际池内容等落定**（与文件里"路由组"那段同一口径）；
+  ② 三处"读上游 payload"的块改用 `postSettled()` —— 每轮先清空 `lastBody`，直到 200 **且上游确实
+  收到多轮消息**才断言（目录刷新窗口里 `tool-model` 仍会短暂拿不到路由，只等池落定不够）。
+  断言验的是**转换结果**而非"路由此刻可用"：真把块丢了时 200 + 多轮消息仍成立，断言照样会红。
 - **`wl-freshness-check` 在 Linux/macOS 全场景失败**：收尾用的是 `taskkill`（Windows 专有命令），
   在类 Unix 上 `execSync` 抛 ENOENT 被 `catch` 吞掉 → 网关**根本没退出** → 下一个场景撞 `EADDRINUSE`
   （`server.on('error')` 打一行 `[fatal]` 后 `exit 1`）→ `waitRe` 永远等不到，25s 超时。
