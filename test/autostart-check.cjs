@@ -32,11 +32,19 @@ const ROOT = path.dirname(__dirname)
 const { buildVbs, vbsArg, port } = require(path.join(ROOT, 'scripts', 'autostart.cjs'))
 
 let pass = 0
+let skipped = 0
 const fails = []
 function check(name, fn) {
   try { fn(); pass++; console.log('  ✓ ' + name) }
   catch (e) { fails.push(name + ' :: ' + e.message); console.log('  ✗ ' + name + ' :: ' + e.message) }
 }
+// 开机自启是 **Windows 专有**功能（启动文件夹里的 .vbs）。生成器在类 Unix 上会用 POSIX 路径，
+// 于是"VBS 里必须是 `D:\...` 这种 Windows 绝对路径"这类断言必然红 —— 那不是缺陷，是平台不同。
+// 2026-12-05 CI 实测：ubuntu/macos 五个 job 里本套件固定挂这 2 条。所以按平台分流：
+// 结构/转义/配平这类**平台无关**的字节断言继续在所有平台跑，只有路径形状那两条只在 Windows 跑。
+const IS_WIN = process.platform === 'win32'
+function skip(name, why) { skipped++; console.log('  ⊘ ' + name + '（跳过：' + why + '）') }
+function checkWin(name, fn) { if (IS_WIN) check(name, fn); else skip(name, 'Windows 专有：VBS 路径形状') }
 
 const vbs = buildVbs()
 const buf = Buffer.from(vbs, 'ascii')
@@ -119,7 +127,7 @@ check('sh.Run 行形状正确：三个参数、窗口隐藏、不等待', () => 
   assert.ok(re.test(run), '形状不对: ' + run)
 })
 
-check('sh.Run 的三个路径分别是 launcher / node / server，且都是绝对路径', () => {
+checkWin('sh.Run 的三个路径分别是 launcher / node / server，且都是绝对路径', () => {
   const run = lines.find((l) => l.startsWith('sh.Run '))
   const args = [...run.matchAll(/""([^"]+)""/g)].map((m) => m[1])
   assert.strictEqual(args.length, 3, '参数个数不是 3: ' + args.length)
@@ -155,7 +163,7 @@ check('健康检查有超时（否则网络栈卡住会一直挂到登录卡死�
 
 console.log('\n[5] 痕迹日志（没有它就无法区分"跑过"和"从没跑过"）')
 
-check('会往 logs/autostart.log 追加一行', () => {
+checkWin('会往 logs/autostart.log 追加一行', () => {
   const m = vbs.match(/OpenTextFile\("([^"]+)", 8, True\)/)
   assert.ok(m, '找不到 OpenTextFile 追加写')
   assert.ok(/logs\\autostart\.log$/.test(m[1]), '日志路径不对: ' + m[1])
@@ -473,7 +481,7 @@ function killFakeSafe(tmp) {
 
 async function main() {
   await guardSmoke()
-  console.log(`\n${pass} passed, ${fails.length} failed`)
+  console.log(`\n${pass} passed, ${fails.length} failed` + (skipped ? `, ${skipped} skipped` : ''))
   if (fails.length) {
     console.log('\n失败项:')
     fails.forEach((f) => console.log('  · ' + f))

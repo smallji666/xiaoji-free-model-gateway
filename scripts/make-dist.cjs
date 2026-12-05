@@ -266,11 +266,6 @@ function main() {
   const nodeArg = ni >= 0 ? argv[ni + 1] : null
   const name = portable ? `${PKG_NAME}-portable` : PKG_NAME
 
-  if (typeof zlib.crc32 !== 'function') {
-    console.error('[x] 这个脚本需要 Node ≥ 20.15 (用到 zlib.crc32)。当前: ' + process.version)
-    process.exit(1)
-  }
-
   const nodeExe = portable ? findNodeExe(nodeArg) : null
   const sources = collect(portable, nodeExe)
   if (errors.length) {
@@ -284,6 +279,15 @@ function main() {
     for (const s of sources) console.log('  ' + s.dst)
     if (portable) console.log(`  （运行时来源: ${nodeExe}）`)
     return
+  }
+
+  // ⚠ 这条版本闸门必须留在 `--list` 之后（2026-12-05 挪下来）：`--list` 只算清单、不压包，
+  //   压根用不到 zlib.crc32。放在前面会让 Node 18 上连"看看会进包哪些文件"都直接 exit 1，
+  //   而 startup-files-check 正是靠 `--list --portable` 守便携包白名单 —— 于是 CI 的
+  //   node18 job 白挂 8 条（2026-12-05 实测）。真正的打包动作仍然被这条挡住。
+  if (typeof zlib.crc32 !== 'function') {
+    console.error('[x] 这个脚本需要 Node ≥ 20.15 (用到 zlib.crc32)。当前: ' + process.version)
+    process.exit(1)
   }
 
   // 用**本地**日期，不用 `toISOString()`（那是 UTC）—— 否则 GMT+8 的凌晨打出来的包，

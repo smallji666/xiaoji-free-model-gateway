@@ -226,9 +226,18 @@ async function main() {
 
   // ══ 三、首字节超时: 有退路才敢早放弃 ══
   console.log('\n【三】首字节超时（有退路收紧到 ~6s，没退路保持 15s）')
-  // 先用 3 次成功把 hango/hang-8b 的实测 TTFB 学出来(样本 <3 不启用收紧)。
-  for (let i = 0; i < 3; i++) await chat('hango/hang-8b', true)
-  const hg = await prov('hango')
+  // 先用成功请求把 hango/hang-8b 的实测 TTFB 学出来(样本 <3 不启用收紧)。
+  // ⚠ 不能写死"发 3 次就够"（2026-12-05 修，CI 全红根因之一）：recordLatency 里
+  //   `if (!ms || ms <= 0) return` 会丢掉首字节恰好 0ms 的样本 —— 假上游就在本机，快机器上
+  //   偶尔真的测得 0ms，于是 3 次只记到 2 个，后面"有退路收紧到 6s"的三条断言全红
+  //   （CI node22 实测 17 通过 / 3 失败；本机与 CI node18 却是绿的，属于夹具前置条件不稳）。
+  //   改成"发到达标为止"，把前置条件做成确定的；8 次仍不达标照旧硬失败，不掩盖真问题。
+  let hg = {}
+  for (let i = 0; i < 8; i++) {
+    await chat('hango/hang-8b', true)
+    hg = await prov('hango')
+    if (((hg.modelLatN || {})['hang-8b'] || 0) >= 3) break
+  }
   ok((hg.modelLatN && hg.modelLatN['hang-8b']) >= 3, `该模型已积累 ≥3 个首字节样本（实得 ${(hg.modelLatN || {})['hang-8b'] || 0}）`)
   hangMode = true
   const r5 = await chat('cmp', true)

@@ -3,6 +3,39 @@
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 的结构，
 版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [1.0.8] - 2026-12-05
+
+修 CI：GitHub Actions 的 5 个 job（ubuntu node 18/20/22、windows node 22、macos node 22）**长期全红**，
+而本机一直 878/0。拉回真实日志后定位到 4 处「测试自身只在 Windows 成立」，**产品代码零改动**。
+
+### 修复
+
+- **`wl-freshness-check` 在 Linux/macOS 全场景失败**：收尾用的是 `taskkill`（Windows 专有命令），
+  在类 Unix 上 `execSync` 抛 ENOENT 被 `catch` 吞掉 → 网关**根本没退出** → 下一个场景撞 `EADDRINUSE`
+  （`server.on('error')` 打一行 `[fatal]` 后 `exit 1`）→ `waitRe` 永远等不到，25s 超时。
+  表现为场景 2~5 全红、耗时从 8s 涨到 102s。改成 `kill('SIGKILL')` 优先、Windows 再补 `taskkill`
+  （与 `stale-source-check` 同一写法）。本地对照实验（把 kill 换成空操作）复现了同样的 7 红。
+- **`fail-path-check` 首字节样本不足**：`recordLatency` 里 `if (!ms || ms <= 0) return` 会丢掉首字节
+  恰好 0ms 的样本，假上游就在本机、快机器上偶尔真的测得 0 → 发 3 次只记到 2 个样本 → 「有退路收紧到 6s」
+  的三条断言连带全红（CI node22 实测 17 通过 / 3 失败）。改成循环发到达标为止（上限 8 次），
+  达不到仍硬失败。
+- **`autostart-check` 在类 Unix 挂 2 条**：断言 `sh.Run` 的三个参数必须是 `D:\…` 这种 Windows 绝对路径、
+  痕迹日志必须是 `logs\autostart.log`。开机自启是 Windows 专有功能，生成器在类 Unix 上输出 POSIX 路径
+  是**正确行为**。新增 `checkWin()`：非 Windows 打印 `⊘ …（跳过）` 并计入 `skipped`，
+  平台无关的字节断言（纯 ASCII / 无 BOM / CRLF / 转义 / `On Error` 配平）仍然全平台跑。
+- **`make-dist --list` 在 Node 18 直接退出**：版本闸门（需要 ≥ 20.15 的 `zlib.crc32`）挡在 `--list` 之前，
+  而 `--list` 只算清单、不压包。于是 CI 的 node18 job 上 `startup-files-check` 白挂 8 条便携包白名单断言。
+  闸门挪到 `--list` 分支之后 —— 真正的打包动作仍然被挡住。
+
+### 文档
+
+- `docs/testing.md` 新增「跨平台约定（GitHub Actions）」：Windows 专有断言要显式跳过、不要裸用 `taskkill`
+  收尾、夹具前置条件要"发到达标为止"、开发脚本的版本闸门不要挡在 `--list` 前面。
+
+### 验收
+
+CI 5 个 job 全绿（此前最近 3 次 run 均为 failure）；本机 `npm test` 878/0 不变。
+
 ## [1.0.7] - 2026-12-05
 
 一轮纯前端打磨：让卡片标题重新有层级、把重复信息收口、修掉两处样式 bug。**后端行为零变化**，只动 `dashboard.html`。

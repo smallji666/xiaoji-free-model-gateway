@@ -58,6 +58,15 @@ node test/run-all.cjs protocol   # 只跑文件名含关键词的套件
 | `wl-freshness-check.cjs` | 白名单"变没变"的判据（端口 8833，全程离线：三个真实源被桩掉，行为由 `FAKE_VER`/`FAKE_MODE` 控制；**项数随守卫增减，以套件自身输出为准**，别在文档里写死数字）。同步间隔从 6 小时提到 30 分钟后，这个判据成了实时机制的地基，**判错两个方向都不报错**：把"没变"判成"变了"→ 每 30 分钟重建 hosts 并连带扫一遍所有已接入厂商；把"变了"判成"没变"→ 名单**永远不再更新**。锁三条：① 上游回 304 → 判没变；② 回 200 但**正文指纹相同** → 判没变（OpenRouter 的真实情形：791KB + `max-age=120`，`Last-Modified` 每 2~4 分钟就变，30 分钟后带 `If-Modified-Since` 几乎必然拿到 200）；③ 正文真变了 → 必须重建（反断言，防止短路写成"永远短路"；已用错误判据实测 2 红）。 |
 | `publish-rules-check.cjs` | 发布闸门**自身**的回归 **42 项**（无端口、不写盘、只读 `scripts/` 源码）。`publish-rules.cjs` 的注释写着"唯一判据来源"，但"唯一"只靠人记是守不住的 —— 2026-11-07 实测过同一份密钥判据被抄了三份且已经漂了。锁六组：① 11 条密钥特征**逐条**都能命中构造样本（新增特征时没补样本会直接红，防止闸门空转）；② 反断言 —— 正常文档文本（`freegw-xxx` 这种短示例、`Bearer <你的 Key>`、模型 id）**必须放行**，否则有人会嫌它误伤把整条规则注释掉；③ 去敏只改 `Users/<用户名>` 路径，**品牌名一个字不能动**（本机用户名恰好也叫 `xiaoji`，裸词替换会把 `xiaoji-launcher.vbs` 改坏而自检照样"通过"）；④ 消费者脚本（现为 `check-secrets.cjs` 与 `make-dist.cjs`）必须 `require` 判据源，且特征名不许在别处再出现一次（扫前先剥注释，否则这条会逼人删注释；2026-12-02 技能包链路移除后消费者由 4 个减为 2 个）；⑤ 自检失败只报特征名、不回显命中原文（输出常被贴进 Issue）；⑥ 违禁文件名必须覆盖 `config.json` 的**备份形态**（`^config\.json$` 挡不住"手工备份一份"这个最常见的动作）。⚠ 变异测试验证过：往 `make-dist.cjs` 里注入一份重复判据，本套件立刻红。 |
 
+## 跨平台约定（GitHub Actions）
+
+CI 跑 5 个 job：`ubuntu` × node 18/20/22、`windows` × node 22、`macos` × node 22。**离线组本身必须全平台绿**，所以下面这条是硬约定：
+
+- **Windows 专有的断言要显式跳过，不能硬失败。** 目前只有 `autostart-check.cjs` 里的 2 条（`sh.Run` 三个参数是不是 `D:\…` 这种 Windows 绝对路径、痕迹日志是不是 `logs\autostart.log`）—— 开机自启是 Windows 专有功能，生成器在类 Unix 上输出 POSIX 路径是**正确行为**。它们用 `checkWin()` 包着，非 Windows 打印 `⊘ …（跳过：Windows 专有）` 并计入 `skipped`，不计通过也不计失败。结构/转义/配平这类平台无关的字节断言仍然全平台跑。
+- **不要用 `taskkill` 收尾而不加平台判断。** 它只在 Windows 存在，`execSync` 在 Linux/macOS 上抛 ENOENT 被 `catch` 吞掉 = 进程根本没退出，下一个场景撞 `EADDRINUSE`，全套红（2026-12-05 的 CI 全红就是 `wl-freshness-check` 这一处）。写法统一为 `try { p.kill('SIGKILL') } catch {}`，Windows 再补一发 `taskkill`。
+- **夹具前置条件要"发到达标为止"，不要写死次数。** 例：`fail-path-check` 需要该模型有 ≥3 个首字节样本才启用收紧，而 `recordLatency` 会丢掉 0ms 的样本，快机器上发 3 次可能只记到 2 个 → 后面三条断言连带全红。改成循环发到 ≥3（上限 8 次）即可，达不到仍硬失败。
+- **开发脚本的版本闸门不要挡在 `--list` 前面。** `make-dist.cjs` 需要 Node ≥ 20.15（`zlib.crc32`），但 `--list` 只算清单不压包；闸门放在前面会让 Node 18 上连"看看会进包哪些文件"都 exit 1，而 `startup-files-check` 正靠它守便携包白名单。
+
 ## 本机组（需 8787 + Edge）
 
 | 脚本 | 验什么 |

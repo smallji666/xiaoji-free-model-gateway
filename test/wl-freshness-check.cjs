@@ -95,7 +95,16 @@ function runOnce(env, waitRe, maxMs = 25000) {
     const fin = (why) => {
       if (done) return
       done = true
-      try { cp.execSync('taskkill /PID ' + g.pid + ' /F', { stdio: 'ignore' }) } catch {}
+      // ⚠ 收工必须**跨平台**（2026-12-05 修，CI 全红根因）：原来只有 `taskkill` —— 那是 Windows
+      //   专有命令，在 Linux/macOS 上 execSync 直接抛 ENOENT，被 catch 吞掉，网关**根本没退出**。
+      //   于是下一个场景的 spawn 撞上 EADDRINUSE（server.on('error') 打一行 [fatal] 后 exit 1），
+      //   `waitRe` 永远等不到，25s 超时 → 场景 2~5 全红（实测 21 通过 / 9 失败、耗时 102s）。
+      //   而本机 Windows 一直是绿的，所以这个洞躺了很久。顺序：先发信号（POSIX 够用），
+      //   Windows 再补硬杀兜底 —— 与 stale-source-check 的收尾写法一致。
+      try { g.kill('SIGKILL') } catch {}
+      if (process.platform === 'win32') {
+        try { cp.execSync('taskkill /PID ' + g.pid + ' /F', { stdio: 'ignore' }) } catch {}
+      }
       resolve({ why, log })
     }
     const on = (d) => {
