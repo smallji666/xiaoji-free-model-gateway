@@ -78,15 +78,27 @@ try {
 //   (其它接口 0.7~4.7ms)。缓存本身有效, 不用动。
 // 用 mtime 做失效判据, 所以改完 dashboard.html **不用重启网关**就能立刻生效;
 // ⚠ 判据里必须同时带上 gatewayKey —— 换 Key 时 HTML 的 mtime 不变, 只按 mtime 会一直发旧 Key。
+// 把值安全嵌进 <script> 的 JS 字符串字面量：JSON.stringify 负责引号/反斜杠，
+// 再把 < > & 与 U+2028/2029 转义，防止自定义 gatewayKey 里的 </script> 提前闭合标签。
+// 调用方必须用**函数形式**的 replace（() => jsStrForHtml(...)），否则 key 里出现 `$&` / `$'`
+// 会被 String.replace 当成替换模式解释。纯函数、自包含（测试会从源码提取）。
+function jsStrForHtml(v) {
+  return JSON.stringify(String(v == null ? '' : v))
+    .replace(/</g, '\\u003c').replace(/>/g, '\\u003e').replace(/&/g, '\\u0026')
+    .replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029')
+}
 let _dashCache = { mtimeMs: -1, key: null, html: '' }
 function dashboardHtml() {
   let mtimeMs = -1
   try { mtimeMs = fs.statSync(DASHBOARD_PATH).mtimeMs } catch {}
   if (mtimeMs === _dashCache.mtimeMs && CFG.gatewayKey === _dashCache.key) return _dashCache.html
   const raw = fs.readFileSync(DASHBOARD_PATH, 'utf8')
-  // ⚠ 必须用全局替换: 文件里 __GATEWAY_KEY__ 出现两次(注释里一次、script 里一次),
-  // 用字符串形式 replace 只会换掉第一个 —— 结果是"注释被替换、真正的 Key 没注入"。
-  const html = raw.replace(/__GATEWAY_KEY__/g, CFG.gatewayKey)
+  // ⚠ __GATEWAY_KEY_JSON__ 在 <script> 里（注入为 JSON 字符串字面量，安全转义）；
+  //   __GATEWAY_KEY__ 只在旧版 HTML 的注释/占位符里出现（兼容热替换 dashboard.html 的旧文件）。
+  //   两个占位符互不包含（前者是 `KEY_JSON__`，后者是 `KEY__`），顺序无所谓。
+  const html = raw
+    .replace('__GATEWAY_KEY_JSON__', () => jsStrForHtml(CFG.gatewayKey))
+    .replace(/__GATEWAY_KEY__/g, () => CFG.gatewayKey)
   _dashCache = { mtimeMs, key: CFG.gatewayKey, html }
   return html
 }
@@ -400,15 +412,33 @@ const WHITELIST_SOURCES = [
         hosts[host] = { source: prov, models: ids }
       }
       if (!Object.keys(hosts).length) throw new Error('未筛出任何免费厂商')
-      // 取 README 里自动写的刷新日期(形如 "Last updated: 2026-09-19")当清单版本
-      const dm = md.match(/Last updated:\s*(\d{4}-\d{2}-\d{2})/)
-      return { date: dm ? dm[1] : '', cond: { etag: r.headers.etag || '' }, hash: textHash(r.text), hosts }
+      // 取 README 里自动写的刷新日期当清单版本。2026-12-15：上游改版后日期被包进 HTML 注释并换行，
+      // 旧正则只认同一行 → date 变空串（详见 parseFreellmDate 注释）。
+      return { date: parseFreellmDate(md), cond: { etag: r.headers.etag || '' }, hash: textHash(r.text), hosts }
     },
   },
 ]
 
 // freellm.net 的清单仓库(开源, 每日自动刷新)
 const FREELLM_URL = 'https://raw.githubusercontent.com/open-free-llm-api/awesome-freellm-apis/main/README.md'
+// 上游 README 的刷新日期。2026-12-15 实测改版后日期被包进 HTML 注释并换行：
+//   Last updated: <!-- AUTO_LAST_UPDATED -->
+//   2026-12-14
+//   <!-- END_AUTO_LAST_UPDATED -->
+// 旧正则 `Last updated:\s*(\d{4}-\d{2}-\d{2})` 只认同一行 → 改版后 date 变空串：
+// ① perSource 显示"未知"、list_date 为空；② sourceStaleDays('')=0 → **停更熔断对这个源失效**
+// （该源长期不更新也不会被拦）。按已知文案依次尝试（都要求真的出现 YYYY-MM-DD），全不中才返回空串。
+// ⚠ 纯函数、自包含：wl-freshness-check 会从源码提取它做回归断言（改签名时同步改测试）。
+function parseFreellmDate(md) {
+  const s = String(md || '')
+  const pats = [
+    /Last updated:\s*(?:<!--[^>]*-->\s*)?(\d{4}-\d{2}-\d{2})/,
+    /Catalog data updated:\s*(\d{4}-\d{2}-\d{2})/,
+    /README generated:\s*(\d{4}-\d{2}-\d{2})/,
+  ]
+  for (const re of pats) { const m = s.match(re); if (m) return m[1] }
+  return ''
+}
 // 计费口径: 出现这些词说明它只是"列在目录里", 不是免费档。
 // ⚠ 写成裸 `credit` 而非 `credit[- ]based`: 实测 xAI 的 grok-2 速率列是 "$25/month free credits"
 //   —— 每月赠送额度不是免费档, 但字符串里有 "free" 会被下面的 OK 正则放行(2026-09-19 真漏过)。
@@ -1380,6 +1410,20 @@ async function syncUpstreamWhitelist(opts) {
         // 一条都没沿用回来（老文件无归属记录 / 该源本来就没贡献过）→ 这份名单对它是缺的。
         // 记下来，下一轮即使各源都回 304 也要强制重建，否则残缺状态会被短路永久钉住。
         degradedSources.push(s.id)
+      }
+    }
+    // ── 诊断: 失败源"曾贡献、但本轮没沿用回来"的 host（2026-12-15 加）──
+    // 失败沿用只查上一轮 hostSources。若某轮成功重建时该源没给出某个 host（上游改版/临时漏解析），
+    // hostSources 里的归属会随之消失；之后该源再失败就沿用不回来，而且**完全静默**
+    // （实测 12-15 代理断开期间 open.bigmodel.cn / apihub.agnes-ai.com 就这样丢过一轮）。
+    // 这里只打 WARN、不改变沿用结果 —— 防扣费红线：不能凭历史归属复活可能已被该源明确移除的 host。
+    const prevContrib = (prevWl0 && prevWl0.contributionHistory) || {}
+    for (const s of failedSrc) {
+      const missed = Object.keys(prevContrib).filter((h) =>
+        Array.isArray(prevContrib[h]) && prevContrib[h].includes(s.id) &&
+        prevWl0 && prevWl0.hosts && prevWl0.hosts[h] && !merged[h])
+      if (missed.length) {
+        console.warn(`[whitelist] 源 ${s.id} 本轮拉取失败；它曾贡献过 ${missed.length} 家厂商但不在上一轮归属表里，未能沿用（可能已被该源上轮移除，或归属丢失）: ${missed.slice(0, 6).join(',')}${missed.length > 6 ? '…' : ''}`)
       }
     }
 
@@ -2805,16 +2849,21 @@ const RETRY_BASE_MS = 5 * 60 * 1000
 const RETRY_CAP_MS = 80 * 60 * 1000
 const RETRY_WINDOW_MS = 6 * 3600 * 1000
 const RETRY_WINDOW_MAX = 12
-let catalogRetry = { n: 0, timer: null, sig: '', total: 0, winStart: 0 }
+let catalogRetry = { n: 0, timer: null, sig: '', total: 0, winStart: 0, warnedSig: '' }
 function scheduleCatalogRetry(results) {
   if (!Array.isArray(results) || !results.length) return
   const failed = results.filter((r) => r.error)
   const names = failed.map((r) => r.label || r.name)
-  if (!failed.length) { catalogRetry.n = 0; catalogRetry.sig = ''; return }   // 全成功 -> 重置
+  if (!failed.length) { catalogRetry.n = 0; catalogRetry.sig = ''; catalogRetry.warnedSig = ''; return }   // 全成功 -> 重置
   const sig = names.slice().sort().join(',')
-  if (sig !== catalogRetry.sig) { catalogRetry.n = 0; catalogRetry.sig = sig }  // 换人失败 -> 重新计数
+  if (sig !== catalogRetry.sig) { catalogRetry.n = 0; catalogRetry.sig = sig; catalogRetry.warnedSig = '' }  // 换人失败 -> 重新计数
   if (catalogRetry.n >= RETRY_MAX) {
-    console.error(`[catalog] ${sig} 连续 ${catalogRetry.n} 轮补扫仍失败(持续性故障), 这批暂停补扫, 等下一轮定时扫描`)
+    // 同一批失败只报一次 ERROR（2026-12-15）：原来每轮定时扫描都会打一遍，
+    // 代理断线 24h 期间每小时刷一条 ERROR，把真正的新故障淹没在重复里。
+    if (catalogRetry.warnedSig !== sig) {
+      catalogRetry.warnedSig = sig
+      console.error(`[catalog] ${sig} 连续 ${catalogRetry.n} 轮补扫仍失败(持续性故障), 这批暂停补扫, 等下一轮定时扫描`)
+    }
     return
   }
   const now = Date.now()
@@ -7336,7 +7385,10 @@ async function adminListModels(req, res, url, bodyStr, m) {
 
 // adminProviderDelete —— /^\/api\/providers\/([\w-]+)$/ [DELETE]
 async function adminProviderDelete(req, res, url, bodyStr, m) {
+  const before = CFG.providers.length
   CFG.providers = CFG.providers.filter((p) => p.id !== m[1])
+  // 不存在的 id 回 404 而不是 200：与 /update、/keys 一致，避免"删错了 id 却提示已删除"
+  if (CFG.providers.length === before) return json(res, 404, { error: 'not found' })
   saveConfig()
   return json(res, 200, { ok: true })
 }
@@ -8030,7 +8082,9 @@ const server = http.createServer(async (req, res) => {
     // 写操作额外要求网关 Key: /update 能改供应商配置, /unblock 能把已确认收费的模型从拉黑名单
     // 放回可用池 —— 这是防扣费链路的人工开关, 只靠"只监听 127.0.0.1"挡不住本机脚本/恶意扩展。
     // 读操作(GET)保持开放: 仪表盘要先从 /api/state 拿到 Key 才签得出后续写请求, 这里不能自锁。
-    if (req.method === 'POST' && !authedAny(req, url)) {
+    // ⚠ 2026-12-15：判据从 `=== 'POST'` 放宽到「非 GET」—— DELETE /api/providers/:id 之前
+    //   不需要 Key（与"写操作都要 Key"的承诺不一致，本机任意脚本可无 Key 删供应商）。
+    if (req.method !== 'GET' && !authedAny(req, url)) {
       return json(res, 401, { error: '管理类写操作需要网关 Key' })
     }
     // 通过鉴权的写操作 = 配置可能变了 -> /v1/models 缓存立刻失效。

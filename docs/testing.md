@@ -72,6 +72,8 @@ CI 跑 5 个 job：`ubuntu` × node 18/20/22、`windows` × node 22、`macos` ×
 
 ## 本机组（需 8787 + Edge）
 
+> ⚠ 本机组跑的是**真实 8787 网关**：`console-check` 会发一次真实流式请求（消耗一次免费额度并写入生产 `usage_log.json`），布局/控制台套件读的也是生产 `/api/state`。只建议在开发机自用时跑；不想动生产数据就只跑离线组。
+
 | 脚本 | 验什么 |
 |---|---|
 | `layout-check.cjs` | 双视口布局红线 **17 项**（**两列高度差 ≤60px 或 5%** / 11px 叶子占比 <40% / 只用 5 档字号（10.5/11.5/14/16/21，2026-12-05 由 4 档扩为 5 档，16px 专给卡片标题）/ 无视觉裁剪 / 供应商行等高 / **防扣费成绩单可见性与 `/api/state.guard` 一致** / 无 JS 报错）。**凡是"手工调平衡"出来的指标（列高、间距、字号分布）不加断言就必然随时间漂移**，跑套件时别跳过它。⚠ 列高判据 2026-11-07 从「纯绝对 60px」改成「绝对 60px **或** 相对 5% 取较宽者」：页面高度随**数据量**涨（供应商家数 / 变动条数 / 使用记录条数），写死的 60px 会在长页面上周期性假红（实测同一份代码：1200px 差 66px 红 / 1440px 差 27px 绿，66px 占 1841px 的 3.6%）。改的同时补了两条反断言 —— 200px/1841 必须红（证明没变成永远绿）、50px/900 必须绿（证明相对阈值没把短页面误杀）。⚠ 2026-12-01 补的「防扣费成绩单」两项守的是**"做了但没人看见"**：它读 `/api/state` 的 `guard` 当期望值，再比对页面上 `#guardline` 的**计算后** display —— 光断言"元素存在"没用，它静态就带 `style="display:none"`。这条断言当场抓到一个真 bug：guard 渲染代码被写进了拉 `/api/stats` 的 `loadStats()`，那里根本没有 `guard` 字段，条件恒假 → total=125 却整行隐藏 |
@@ -110,7 +112,7 @@ CI 跑 5 个 job：`ubuntu` × node 18/20/22、`windows` × node 22、`macos` ×
 > `8788/8790` protocol · `8791/8792` gate · `8793/8794` batch1 与 batch4(A) · `8795/8796` batch2 与 batch4(B) ·
 > `8797/8798` batch3 · `8800/8803` free-eval · `8801/8802` features · `8804` route-invariant ·
 > `8810/8811+8812` hedge · `8813` stale-source · `8814` why · `8815` probe · `8816` sb-build ·
-> `8817/8818` quota-reload · `8819/8820` ctx-compact · `8823/8824` coalesce-retry · `8825/8826` fail-scope · `8827/8828` fail-path（+8829/8830 死端口）· `8831/8832` key-rotate · `8833` wl-freshness · `8834/8835` batch4(C) · `9300+` 随机 shotseg。
+> `8817/8818` quota-reload · `8819/8820` ctx-compact · `8823/8824` coalesce-retry · `8825/8826` fail-scope · `8827/8828` fail-path（+8829/8830 死端口）· `8831/8832` key-rotate · `8833` wl-freshness · `8834/8835` review-check · `8836/8837` batch4(C)（8837 是死代理端口）· `9300+` 随机 shotseg。
 > `setup-client-check` / `startup-files-check` **不占端口**：纯文件级断言，前者用 `os.tmpdir()` 造临时 HOME 并逐文件清理。
 > `autostart-check` 的 [11] 会在 `os.tmpdir()` 沙箱里**真跑一次守护循环**，用的是 `listen(0)` 拿的随机空闲端口 —— 不占上面的固定端口表，也不可能与别的套件撞车；跑完逐文件清理。
 > 三者都不产生 `test/sb-*` 目录，因此 `CLEAN_DIRS` 与 `VOLATILE_KEYS` 都不需要为它们登记（已核对，不是漏了）。

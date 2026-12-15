@@ -132,8 +132,9 @@ const api = (p, opt = {}) => fetch(`http://127.0.0.1:${GW_PORT}${p}`, opt)
     ok('1.1 /api/state 回掩码', /…/.test(st.gatewayKey || ''), '实际=' + st.gatewayKey)
     ok('1.1 响应体全文搜不到明文 Key', !JSON.stringify(st).includes(KEY))
     const html = await (await api('/')).text()
-    ok('1.1 仪表盘注入了完整 Key', html.includes(`window.__GK__='${KEY}'`))
-    ok('1.1 仪表盘无残留占位符', !html.includes('__GATEWAY_KEY__'))
+    // 2026-12-15：注入改为 JSON 字符串字面量（window.__GK__="..."），防自定义 Key 含引号/</script> 破坏页面
+    ok('1.1 仪表盘注入了完整 Key', html.includes('window.__GK__=' + JSON.stringify(KEY)))
+    ok('1.1 仪表盘无残留占位符', !html.includes('__GATEWAY_KEY__') && !html.includes('__GATEWAY_KEY_JSON__'))
   }
 
   console.log('\n── 2.6 未实现端点回 501 而不是 404 ──')

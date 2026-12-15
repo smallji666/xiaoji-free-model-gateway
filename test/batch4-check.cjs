@@ -26,7 +26,10 @@ const TOKEN = 'admin-token-batch4-0123456789'
 
 const GW_A = 8793, UP_A = 8794      // 主沙箱: 上游可达 + token 模式 + 并发 1
 const GW_B = 8795, UP_B = 8796      // 次沙箱: 上游不可达(什么都没监听) + token 模式但没配令牌
-const GW_C = 8834, DEAD_PROXY = 8835 // 代理观测沙箱: proxy 指向死端口, TTL 压到 800ms（端口避开 8797/8798=batch3）
+// 代理观测沙箱: proxy 指向死端口, TTL 压到 800ms。
+// ⚠ 2026-12-15：原来用 8834/8835，与 review-check 撞车（它也是 8834 网关 / 8835 假上游）——
+//   离线组串行跑碰不到，并行或手动同时跑会互相打死。改到 8836/8837 并登记进端口表。
+const GW_C = 8836, DEAD_PROXY = 8837
 
 let pass = 0, fail = 0
 const chk = (label, cond, extra) => { if (cond) { pass++; console.log('  PASS  ' + label) } else { fail++; console.log('  FAIL  ' + label + (extra ? ' -> ' + extra : '')) } }

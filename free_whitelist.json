@@ -1,10 +1,10 @@
 {
-  "fetched_at": "2026-12-15T15:46:01.307Z",
-  "list_date": "",
+  "fetched_at": "2026-12-15T16:09:35.492Z",
+  "list_date": "2026-12-14",
   "sources": {
     "openrouter": "实时",
-    "freellm": "未知",
-    "modelsdev": "缓存(2h 前)"
+    "freellm": "2026-12-14",
+    "modelsdev": "缓存(3h 前)"
   },
   "hosts": {
     "openrouter.ai": {
@@ -1237,9 +1237,9 @@
   "droppedHosts": [],
   "degradedSources": [],
   "sourceFetchedAt": {
-    "openrouter": 1797349562946,
+    "openrouter": 1797350977354,
     "modelsdev": 1797341802598,
-    "freellm": 1797349562946
+    "freellm": 1797350977354
   },
   "sourceCond": {
     "openrouter": {
@@ -1253,7 +1253,7 @@
     }
   },
   "sourceHash": {
-    "openrouter": "0d09f78ab2130f5601beee0436f991e9bd7efc180ec132d017b2ac9ba79b6ec7",
+    "openrouter": "e9c10f733dd92b96a7b6ad0398db014d0b72f09ebcfc1eeee3f30f54a2a9744c",
     "modelsdev": "6b5fd1f37a221e16c2f9fb1dbd97c6db7e7a9bad3c6380f8e289740eea22989a",
     "freellm": "65d45674fd85ba1a1c925c8daa9f77c69865c26530fb7d49e38a1fe28edf1b53"
   },
@@ -2183,5 +2183,6 @@
       "unverifiable": false,
       "candidate": true
     }
-  }
+  },
+  "checked_at": "2026-12-15T16:09:35.492Z"
 }

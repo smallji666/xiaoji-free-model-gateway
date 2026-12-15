@@ -44,6 +44,7 @@
  *   8831 gw / 8832 up   key-rotate-check
  *   8833 gw             wl-freshness-check（无假上游，全靠桩源）
  *   8834 gw / 8835 up   review-check（拉黑复审正文证据）
+ *   8836 gw / 8837 dead batch4(C)（代理观测 TTL 沙箱；8837 是故意不监听的死代理端口）
  *   (无端口)            setup-client-check / autostart-check / startup-files-check
  *                       —— 纯文件级断言，用 os.tmpdir() 临时 HOME，绝不起网关、不占端口
  *   (无端口)            publish-rules-check —— 只读 scripts/ 源码，不写盘、不占端口

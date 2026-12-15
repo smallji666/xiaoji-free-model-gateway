@@ -7,10 +7,10 @@
 <!-- 内嵌图标: 不写的话浏览器会自动去请求 /favicon.ico, 在控制台留下一条 401 报错(像 Key 出了问题) -->
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23ffd84d'/%3E%3Cellipse cx='16' cy='21' rx='8.4' ry='6.8' fill='%23ffc61a'/%3E%3Ccircle cx='16' cy='11.6' r='6.2' fill='%23ffce33'/%3E%3Cpath d='M13.6 5.6c.4-1.2 1.7-1.5 2.4-.7.8-.7 2-.1 1.9.9' stroke='%23f5a800' stroke-width='1.4' stroke-linecap='round' fill='none'/%3E%3Ccircle cx='13.4' cy='11.2' r='1.15' fill='%234a3210'/%3E%3Ccircle cx='18.6' cy='11.2' r='1.15' fill='%234a3210'/%3E%3Cpath d='M16 13.4l-2.2 2h4.4L16 13.4z' fill='%23ff8a1f'/%3E%3Cpath d='M13.9 15.6h4.2L16 17.8l-2.1-2.2z' fill='%23e8720a'/%3E%3C/svg%3E">
 <title>小鸡免费模型 · XiaoJi Free Model</title>
-<!-- 网关 Key 由服务端返回本页时把 __GATEWAY_KEY__ 替换成真实值注入。
+<!-- 网关 Key 由服务端返回本页时注入到 window.__GK__（下一行是 JSON 字符串占位符，安全转义）。
      走 HTML 注入而不是 /api/state，是为了让那个免鉴权接口只回掩码 —— 否则本机任何脚本
      都能读到明文 Key 并调用全部写接口。直接用文件方式打开本页时占位符不会被替换。 -->
-<script>window.__GK__='__GATEWAY_KEY__'</script>
+<script>window.__GK__=__GATEWAY_KEY_JSON__</script>
 <style>
   :root{
     color-scheme: light;
@@ -1158,7 +1158,9 @@ const ATOKEN = readAdminToken()
 
 async function api(path, opt){
   const o = Object.assign({}, opt)
-  const needAuth = (o.method && String(o.method).toUpperCase() === 'POST') || o.auth
+  // 写操作（POST / DELETE 等一切非 GET）都要带网关 Key —— 服务端 2026-12-15 起同样要求 DELETE，
+  // 不能再只按 POST 判（否则删除供应商会 401）。少数读接口（如逐 Key 列表）显式传 { auth: true }。
+  const needAuth = (o.method && String(o.method).toUpperCase() !== 'GET') || o.auth
   delete o.auth
   // 管理令牌: 每个 /api 请求都带上(空串等于不带)。必须在 needAuth 之前合并,
   // 否则会被下面的 Object.assign(h, ...) 覆盖掉。

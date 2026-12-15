@@ -40,8 +40,11 @@
 | `GET /api/route?tools=1&messages=8&chars=40000&n=12` | 解释一次假想请求会怎么排序（评分构成 + 样本量）。加 `vision=1` 可模拟**带图片**的请求（候选带 `vision_ok` 标记，能直接看出谁被降了档）；加 `model=<别名/路由组/显式模型名>` 可换掉被测模型（不传即 `auto`），响应里的 `group` 回该名字展开成的成员数组（名字拼错时为 `null`）、`candidates` 回展开出几个候选。**按需排查用，不挂仪表盘** |
 | `GET` / `POST /api/why` | 解释**一个模型为什么被判免费/收费**。GET 用实时状态判定（`?provider=gemini&model=gemini-3.5-flash`）；POST 可**带上游元数据跑完整四层判定**（body `{provider, model, meta}`，需网关 Key）—— 这是判定引擎的**自验证入口**：你不必读 `server.mjs` 就能自己核对判定。返回 `free` / `layer`（`deny` `not-chat` `promo-expired` `meta` `meta-paid` `whitelist` `open-free` `closed-list` `rule`）/ `reason`，以及 `catalog`（最近一次扫描**当时**留下的依据 `why` + 白名单来源，与实时结果并列 —— 两者不一致通常意味着它已从免费名单掉了出去）、白名单命中详情、`in_pool` 与「判免费却在池外」的三态（`blocked` / `quarantine` / `disabled`）。`meta_available` 如实反映这次判定有没有拿到元数据（GET 恒为 `false`） |
 | `GET /metrics` | **Prometheus 文本格式**（零依赖手写）。给的是进程累计（`xiaoji_requests_total` / `xiaoji_tokens_total`）+ 24 小时窗口（`xiaoji_window_requests` / `xiaoji_request_duration_ms` 的 p50/p95/avg / `xiaoji_ttfb_ms_avg`）+ 逐供应商（`xiaoji_provider_up` / `_cooldown_seconds` / `_models{state}` / `_requests`）。与 `/healthz` 同定位：只读、免鉴权、不含任何密钥 |
+| `GET /api/changes` | 免费池变动记录（来自 `free_catalog.json` 的 `changes`，最近 300 条）与 `updated_at` |
+| `GET /api/catalog` | 最近一次目录扫描结果。加 `?refresh=1` 触发后台「同步白名单 → 重扫上游」（立即返回 `refreshing:true`，结果随后写进 `free_catalog.json`） |
+| `GET /api/promo` | 限时免费活动巡检状态（每个活动模型当前免费/已收费 + 巡检自身健康度）。加 `?refresh=1` 触发后台巡检 |
 
-**需要鉴权**（`Authorization: Bearer <网关 Key>` 或 `?key=`）：
+**需要鉴权**（`Authorization: Bearer <网关 Key>` 或 `?key=`；2026-12-15 起**一切非 GET 的管理写操作**都要求网关 Key，包括 DELETE）：
 
 | 接口 | 用途 |
 |---|---|
@@ -55,6 +58,16 @@
 | `POST /api/config/export` | 导出完整配置（**含各家明文 Key**）。刻意走 POST 而不是 GET —— GET 的完整 URL 会留在浏览器历史/代理日志里 |
 | `POST /api/config/import` | 导入配置（body 为导出的那个对象，或 `{config:{...}}`）。导入前自动备份当前配置到 `config.json.import-bak.<时间戳>`；校验不过**什么都不写**。端口/代理改动需重启生效 |
 | `GET` / `POST /api/snapshots` | **配置快照**。GET 列出 `config.json.snap-*`（名字/时间/供应商数/字节）；POST `{action:'save'\|'restore'\|'delete', name}`。`restore` 只覆盖**纯配置键**（`proxy`/`maxConcurrent`/`auth`/`gatewayKey`/`aliases`/`groups`/`port` + 供应商的 `name`/`label`/`base_url`/`needs_proxy`/`enabled`/`model`/`models`/`api_key`/`keys`/`anon`/`headers`），**冷却 / 拉黑 / 实测学习一律保留当前值** —— 整份覆盖等于把防扣费防线重置回出厂状态。回滚前当前配置会先备份成 `config.json.pre-restore.<时间戳>`，所以回滚本身也可撤销 |
+| `POST /api/providers` | 添加供应商（body `{name, base_url, api_key, models?, manual?, needs_proxy?, label?}`）。`manual`（手填）与未经过 `/api/fetchfree` 的模型先过免费校验闸门（进隔离区，不参与 auto 路由） |
+| `POST /api/listmodels` | 列出上游 `/v1/models`（body `{id}` 或 `{base_url, api_key, needs_proxy}`），用于添加供应商前拉取模型列表 |
+| `POST /api/fetchfree` | 拉取并按上游元数据筛选免费模型（body `{name?, base_url, api_key, needs_proxy}`），返回可勾选清单；拉不到时回退到每日白名单 |
+| `DELETE /api/providers/:id` | 删除供应商及其全部 Key（不可撤销）。**2026-12-15 起需要网关 Key** |
+| `POST /api/providers/:id/update` | 更新供应商的模型列表 / Key 列表等；新写入的模型同样过免费校验闸门 |
+| `POST /api/providers/:id/modeltoggle` | 启用/停用某个模型（body `{model, enabled}`）。停用即写入 `disabledModels`，退出 auto 路由 |
+| `POST /api/providers/:id/unblock` | 人工解除拉黑/隔离（body `{model?}`；不传 `model` = 全部解除），并把解除的模型显式放回 `models` |
+| `POST /api/providers/:id/check` | 逐模型发最小实测请求并更新状态（并发 2），返回每个模型的 `ok/status/kind` |
+| `POST /api/providers/:id/toggle` | 启用/停用整家供应商。启用时会清掉停用期间的陈旧状态并立刻触发一轮目录扫描/体检 |
+| `POST /api/providers/:id/test` | 向该供应商发一条最小真实请求（`hi`），返回 `ok/status/detail` 并记入成功/失败统计 |
 
 > 两条红线：**不允许删到 0 把**、**不允许停用最后一把启用中的 Key**。否则这家会变成"占着路由池却永远没有 Key"的死供应商——每次路由都选中它、再白等一个往返才发现没 Key。要清空请直接删供应商。
 

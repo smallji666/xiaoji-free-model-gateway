@@ -230,6 +230,12 @@ function staticChecks() {
   {
     const noAuth = await api('/api/providers/up/keys')
     ok('3.4 list 需要网关 Key（无鉴权 401）', noAuth.status === 401, 'HTTP ' + noAuth.status)
+    // 2026-12-15 修：管理写操作的 Key 闸门从「只拦 POST」扩到「一切非 GET」—— 原来 DELETE 供应商
+    // 不需要 Key，与本项目「写操作都要网关 Key」的承诺不一致（本机任意脚本可无 Key 删供应商）。
+    const delNoAuth = await api('/api/providers/nope-not-exist', { method: 'DELETE' })
+    ok('3.4 DELETE 供应商无 Key → 401', delNoAuth.status === 401, 'HTTP ' + delNoAuth.status)
+    const delAuth = await api('/api/providers/nope-not-exist', { method: 'DELETE', headers: auth })
+    ok('3.4 DELETE 带 Key 能过鉴权（不存在的 id → 404）', delAuth.status === 404, 'HTTP ' + delAuth.status)
 
     // 用 UUID（id）与用名字（name）都要能寻址。下面所有用例走的是 name 路径,
     // 这里补一条 UUID 路径 —— 真实配置里 id 是 UUID, 两条路径都可能被用到。

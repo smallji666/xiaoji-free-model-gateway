@@ -213,6 +213,38 @@ function checkNvVerdict() {
     '反断言：新增的 2 个聊天模型没被类型闸门误伤')
 }
 
+// ── 纯函数回归：从 server.mjs 提取自包含函数直接测（2026-12-15 加）──
+// 为什么要测：上游 README 的日期格式改过一次（日期被包进 HTML 注释并换行），旧正则匹配不到 →
+// date 变空串 → perSource 显示"未知" 且 sourceStaleDays('')=0 让停更熔断对这个源失效。
+// 这两条断言就是锁住「改版后仍能解析出日期」以及「日期解析不是写死某个常量」。
+function extractFn(src, name) {
+  const m = src.match(new RegExp('function ' + name + '\\([^)]*\\) \\{[\\s\\S]*?\\n\\}'))
+  if (!m) throw new Error('server.mjs 里找不到 ' + name + '（签名/缩进变了？守卫需要更新）')
+  return new Function('return (' + m[0] + ')')()
+}
+function checkPureParsers() {
+  const src = fs.readFileSync(path.join(ROOT, 'server.mjs'), 'utf8')
+  const parseDate = extractFn(src, 'parseFreellmDate')
+  const NEW_FMT = 'Data synced from freellm.net · Catalog data updated: 2026-12-13 · README generated: 2026-12-12\n' +
+    '<sub>Last updated: <!-- AUTO_LAST_UPDATED -->\n2026-12-14\n<!-- END_AUTO_LAST_UPDATED --></sub>'
+  ok(parseDate('... Last updated: 2026-09-19 ...') === '2026-09-19', 'parseFreellmDate：旧单行格式仍能解析')
+  ok(parseDate(NEW_FMT) === '2026-12-14', 'parseFreellmDate：2026-12 改版（HTML 注释 + 换行）解析出 Last updated 日期', parseDate(NEW_FMT))
+  ok(parseDate('Catalog data updated: 2026-12-13 · README generated: 2026-12-12') === '2026-12-13', 'parseFreellmDate：回退到 Catalog data updated')
+  ok(parseDate('nothing here') === '' && parseDate('') === '' && parseDate(null) === '', 'parseFreellmDate：无日期时返回空串（不编造日期）')
+  // 负向自检：旧正则对新格式必须匹配不到 —— 证明这条断言真的依赖本次修复
+  const OLD_RE = /Last updated:\s*(\d{4}-\d{2}-\d{2})/
+  ok(!OLD_RE.test(NEW_FMT), '负向自检：旧正则对新格式确实匹配不到（守卫不是恒真）')
+
+  const jsStr = extractFn(src, 'jsStrForHtml')
+  ok(jsStr('abc') === '"abc"', 'jsStrForHtml：普通串 → JSON 字符串字面量')
+  const evil = 'a\'"\\</script>&\u2028$&'
+  const out = jsStr(evil)
+  ok(!out.includes('</script>') && !out.includes('<') && !out.includes('>') && !out.includes('&'),
+    'jsStrForHtml：< > & 全部转义，</script> 无法提前闭合标签', out)
+  ok(JSON.parse(out) === evil, 'jsStrForHtml：转义后 JSON.parse 能还原原值（含引号/反斜杠/$&/U+2028）', out)
+  ok(jsStr(null) === '""', 'jsStrForHtml：null → 空串字面量')
+}
+
 async function main() {
   cleanSandbox()
   fs.mkdirSync(SB, { recursive: true })
@@ -229,6 +261,10 @@ async function main() {
   // 场景 0：官网 45 条全池复测的 verdict 是静态事实，先于同步场景断言（不依赖网关跑起来）
   console.log('\n【0】官网 Free Endpoint 全池复测 verdict')
   checkNvVerdict()
+
+  // 场景 0.5：纯函数（日期解析 / 注入转义）—— 同样不依赖网关跑起来
+  console.log('\n【0.5】纯函数回归：parseFreellmDate / jsStrForHtml')
+  checkPureParsers()
 
   // ══ 场景 1：首次同步（无缓存）══
   console.log('\n【1】首次同步（无缓存）')

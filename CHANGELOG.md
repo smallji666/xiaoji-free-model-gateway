@@ -5,6 +5,30 @@
 
 ## [未发布]
 
+### 2026-12-15 第二轮：全面复查后的修复
+
+- **freellm 源日期解析修复**（`server.mjs` 新增 `parseFreellmDate`）：上游 README 改版后把日期包进
+  HTML 注释并换行（`Last updated: <!-- AUTO_LAST_UPDATED -->\n2026-12-14`），旧正则只认同一行 →
+  `date` 变空串、`perSource` 显示"未知"，且 `sourceStaleDays('')=0` 让**停更熔断对该源失效**。
+  现兼容新旧格式并回退 `Catalog data updated:` / `README generated:`。`wl-freshness-check` 新增 9 项
+  （含"旧正则对新格式匹配不到"的负向自检）。
+- **管理接口写操作鉴权补漏**：`DELETE /api/providers/:id` 之前不要求网关 Key（只拦了 POST），
+  本机任意脚本可无 Key 删供应商。现在一切非 GET 的 `/api` 写操作都要求网关 Key；仪表盘 `api()`
+  的 DELETE 请求同步带 Key。`batch3` 新增 2 项断言（无 Key 401 / 带 Key 过鉴权）。
+  同时 `DELETE /api/providers/:id` 对不存在的 id 回 404（原来回 200 `{ok:true}`，与 `/update`、
+  `/keys` 不一致，删错 id 也会提示"已删除"）。
+- **仪表盘 Key 注入改为安全转义**（`window.__GK__=__GATEWAY_KEY_JSON__` + `jsStrForHtml`）：
+  `JSON.stringify` + `< > &` 与 U+2028/2029 转义，自定义 gatewayKey 含引号或 `</script>` 也不会破坏页面；
+  `batch1` 断言同步更新。
+- **白名单失败源沿用增加诊断**：失败源在 `contributionHistory` 里曾贡献、但不在上一轮 `hostSources`
+  里而未能沿用的 host 会打 WARN（只告警、不改变沿用结果 —— 守「不复活可能已被源明确移除的 host」红线）。
+- **catalog 补扫 ERROR 去重**：同一批持续失败只在状态变化时打一次 ERROR（原来代理断线期间每小时刷一条）。
+- **测试端口冲突修复**：batch4(C) 的代理观测沙箱 8834/8835 与 review-check 撞车，改到 8836/8837
+  并登记进 `run-all.cjs` 端口表与 `docs/testing.md`。
+- **文档补全**：`docs/api.md` 补齐 13 个未列出的管理端点并注明非 GET 写操作鉴权；
+  `docs/publishing.md` 增加 `free_whitelist.json` 健康快照检查项；README 测试项数更新为 940+；
+  `docs/testing.md` 注明本机组会发真实请求写生产 `usage_log`。12-08 健康体检报告移入 `docs/`。
+
 一次「架构盘点」驱动的内部整理。起因是问"整体架构还能升级吗"——盘完发现**架构本身没有欠账**
 （热路径零同步 IO、死代码零引用、单文件是写死的设计边界），真正值得动的只有三处内部结构。
 三处都**不改业务逻辑**，只改"代码放在哪"和"导出带什么"。
