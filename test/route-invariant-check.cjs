@@ -84,6 +84,14 @@ function buildSandbox() {
         noVision: { 'plain2-120b': { at: new Date().toISOString(), reason: 'route-invariant 构造' } },
         modelLat: { 'plain2-120b': 1500 }, modelLatN: { 'plain2-120b': 6 }, modelTokps: { 'plain2-120b': 50 },
       }),
+      // 零成功：模型级质量窗口里**全是软失败码(1)**，一条成功都没有 —— 但速度是最快的。
+      // 如果"可用性降权"失效，它会靠速度爬到队首，这条不变量就观察不到。
+      // 用软失败码(1)而不是硬失败(0)：硬失败会让 qualityScore 也掉，两个机制同时作用，
+      // 就分不清到底是哪一条在起作用了。
+      prov('r8', 'ph', ['ghost-120b'], {
+        modelQ: { 'ghost-120b': [1, 1, 1, 1, 1] },
+        modelLat: { 'ghost-120b': 200 }, modelLatN: { 'ghost-120b': 6 }, modelTokps: { 'ghost-120b': 50 },
+      }),
   ]
   fs.writeFileSync(path.join(SB, 'config.json'), JSON.stringify({
     port: PORT, proxy: '', gatewayKey: GW_KEY, configVersion: 2, aliases: {},
@@ -258,7 +266,21 @@ async function main() {
     const codeAgent = (await req('/api/route?n=20&tools=1&messages=8&ask=' + encodeURIComponent('帮我写个排序函数，这段代码为什么报错'))).body
     t('ask= 在偶数轮次(agent 形态)下也生效', codeAgent.task === 'code', 'task=' + codeAgent.task)
 
-    console.log('\n[10] 生产未被触碰')
+    console.log('\n[10] 不变量：零成功模型只降权、不排除（2026-12-08 加）')
+    // 背景（本机实测）：21 个模型有流量、零成功仍在候选链里，每次轮到就是白等一个往返。
+    // ghost-120b 的模型级窗口是 [1,1,1,1,1]（全软失败、零成功），但首字最快 —— 没有降权时
+    // 它会靠速度领跑。三条断言分别守住：①降权生效 ②原因可见 ③仍可被选中（不是硬排除）。
+    const ghost = byModel['ghost-120b']
+    t('零成功模型仍在候选里（只降权、不排除）', !!ghost, 'ghost 不在 top 里')
+    t('零成功模型的 demoted 含 no_success（降权原因可见）', !!ghost && (ghost.demoted || []).includes('no_success'),
+      ghost ? JSON.stringify(ghost.demoted) : '-')
+    const ghostIdx = top.findIndex((x) => x.model === 'ghost-120b')
+    const firstHealthyIdx = top.findIndex((x) => !(x.demoted || []).includes('no_success'))
+    t('零成功模型排在健康候选之后（最快的也不能领跑）',
+      ghostIdx > 0 && firstHealthyIdx >= 0 && ghostIdx > firstHealthyIdx,
+      `ghostIdx=${ghostIdx} firstHealthyIdx=${firstHealthyIdx}`)
+
+    console.log('\n[11] 生产未被触碰')
     t('生产 config.json 哈希未变', hashProd() === before)
   } finally {
     try { child.kill() } catch { /* 已退出 */ }

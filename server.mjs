@@ -836,6 +836,12 @@ function applyAnonPromotions(hosts, candidates, anonPromote, at) {
 //   raw(完整配置串) 比 —— 于是 60s 缓存**永远不命中**，仪表盘每次轮询 /api/state 都真发一次
 //   TCP 探测。注释写着"每 60 秒才探一次"，实际是每 5 秒一次，又一处"编出来的状态"。
 let _proxyAlive = { at: 0, ok: null, key: '', addr: '' }
+// 浅检愿意相信"代理不通"这条观测多久（默认 5 分钟）。
+// 超过这个年龄就不再下结论 —— 观测可能来自几小时前，那时不通不代表现在不通。
+// 允许用环境变量覆盖，只为测试能构造"陈旧观测"而不用真等 5 分钟；生产不设即用默认。
+const PROXY_OBS_TTL_MS = Number(process.env.XIAOJI_PROXY_OBS_TTL_MS) > 0
+  ? Number(process.env.XIAOJI_PROXY_OBS_TTL_MS)
+  : 5 * 60 * 1000
 async function probeProxyAlive() {
   if (!CFG.proxy) return { configured: false, ok: null, addr: '' }
   const raw = String(CFG.proxy)
@@ -1839,6 +1845,12 @@ const MODEL_KIND_RULES = [
   // 2026-11-08: nvidia/riva-translate-4b-instruct-v2 官网标 Free Endpoint、/chat/completions 也回 200,
   // 但中文提问被直译成英文 —— 是翻译端点不是聊天助手, 放进池子会静默把请求正文翻译一遍。
   ['翻译端点', /translate|translation/i],
+  // 2026-12-08: Gemini Live API（实时双向语音/视频）**不是** /chat/completions 端点。
+  // 实测 gemini/models/gemini-3.1-flash-live-preview 8 次调用**全是 400**（不是 429 也不是 5xx）——
+  // 400 说明请求形状本身不被接受，属接口不兼容而非额度/过载，进池只会白等一个往返。
+  // 模式限定"独立的 live 词段"（前后是分隔符或边界），避免误伤 livechat / delivery 这类正常名字。
+  // 若将来发现某家正常聊天模型被这条误杀，把它从这里摘出来即可（宁可漏判，不可错杀）。
+  ['实时会话端点', /(^|[-_/.])live([-_/.]|$)/i],
 ]
 const NON_CHAT_RE = new RegExp(MODEL_KIND_RULES.map(([, re]) => re.source).join('|'), 'i')
 
@@ -2958,9 +2970,57 @@ let LAST_PURE_CHANGED = []
 // 供应商身上"人能手工编辑"的字段。**其余字段一律保留内存值** —— 它们是运行时学出来的。
 const PROV_PURE_KEYS = ['name', 'label', 'base_url', 'needs_proxy', 'enabled', 'model', 'models',
   'api_key', 'keys', 'anon', 'headers']
+// ── 配置导出/导入用的"配置视图"（2026-12-15 加，ROADMAP 第 5 项的低成本过渡）──────────
+// 为什么要在 PROV_PURE_KEYS 之外单列一份：那份清单管的是**热重载与快照回滚**（"磁盘上改的
+// 哪些字段该覆盖内存"），口径偏保守 —— 没列进去的字段一律保留内存值。而导出要回答的是另一个
+// 问题："这份配置搬到另一台机器 / 备份给人看时，该带走什么"。两者只差四个字段，全是**用户自己
+// 做过决定**的东西，热重载不认它们是历史原因（改动它们要重启/走闸门），但导出绝不能丢：
+//   · id            —— cfgProvKey() 靠它认供应商；丢了导入就成了"新增供应商"
+//   · disabledModels —— 用户在仪表盘亲手取消勾选的模型（用户决策，不是运行时认知）
+//   · keyDisabled    —— 用户手动停用的某把 Key（同上）
+//   · note           —— 手工备注
+// ⚠ 这里**刻意不碰 PROV_PURE_KEYS 本身**。把它扩进去会同时改掉热重载与快照回滚的行为
+//   （"新增供应商不接、只合并已有供应商"那条防线会松动），那超出导出这一件事的范围。
+const EXPORT_PROV_KEYS = [...PROV_PURE_KEYS, 'id', 'disabledModels', 'keyDisabled', 'note']
+const EXPORT_TOP_KEYS = [...CFG_PURE_KEYS, 'port', 'providers', 'configVersion']
+// 导出投影：只取上面两份白名单，其余（冷却/拉黑/隔离/延迟 EMA/质量窗口/配额快照…）一个不带。
+function configExportView(cfg) {
+  const out = {}
+  for (const k of EXPORT_TOP_KEYS) if (cfg[k] !== undefined) out[k] = JSON.parse(JSON.stringify(cfg[k]))
+  out.providers = (Array.isArray(cfg.providers) ? cfg.providers : []).map((p) => {
+    const q = {}
+    for (const f of EXPORT_PROV_KEYS) if (p[f] !== undefined) q[f] = JSON.parse(JSON.stringify(p[f]))
+    return q
+  })
+  return out
+}
 // 端口改了没法热生效(server 已经 listen 在旧端口上)。记下来交给仪表盘明说"重启后生效" ——
 // 假装生效会让用户以为启动脚本坏了, 比不提示更糟。
 let CFG_PORT_PENDING = 0
+// 导入合并（2026-12-15）：语义与 snapshotMerge 一致 —— 供应商集合以导入文件为准（能把误加的
+// 那家去掉），每家只取导出白名单里的字段，**运行时状态从当前同名/同接入点的那家继承**。
+// 为什么不能整份覆盖 providers：导出已经剔掉了状态，整份盖回去等于把冷却/拉黑/隔离全清空
+// = 防扣费防线重置回出厂状态（热重载与快照回滚都已经为这条付过代价）。
+// 与 snapshotMerge 的唯一差别是字段清单用 EXPORT_PROV_KEYS —— 否则"导出再导入"会把用户的
+// 勾选(disabledModels)、停用的 Key(keyDisabled)、备注(note)和供应商 id 一起丢掉。
+function importMerge(cur, incoming) {
+  const out = JSON.parse(JSON.stringify(cur))
+  for (const k of EXPORT_TOP_KEYS) {
+    if (k === 'providers') continue
+    if (k in incoming) out[k] = JSON.parse(JSON.stringify(incoming[k]))
+  }
+  if (!Array.isArray(incoming.providers)) return out
+  const curMap = new Map((cur.providers || []).map((p) => [cfgProvKey(p), p]))
+  out.providers = incoming.providers.map((np) => {
+    const hit = curMap.get(cfgProvKey(np))
+    const p = hit ? JSON.parse(JSON.stringify(hit)) : { ok: 0, err: 0, cooldownUntil: 0, lastError: '', keys: [] }
+    for (const f of EXPORT_PROV_KEYS) if (f in np) p[f] = JSON.parse(JSON.stringify(np[f]))
+    // 老配置只有 api_key 没有 keys[] —— 与热重载同一条修补，否则 providerKeys() 仍读空数组。
+    if ('api_key' in np && !Array.isArray(np.keys)) p.keys = np.api_key ? [np.api_key] : []
+    return p
+  })
+  return out
+}
 let cfgReloadTimer = null
 const cfgProvKey = (p) => (p && p.id) ? 'id:' + p.id : 'url:' + String((p && p.base_url) || '').replace(/\/+$/, '').toLowerCase()
 function cfgPureView(cfg) {
@@ -4350,8 +4410,29 @@ function pickChain(model, payload) {
       lat_prov: p.latN || 0,                      // 该供应商的首字采样数
       lat_conf: +speedSamples(x).toFixed(2),      // 速度项实际用的置信度权重
     }
-    return W.tier * parts.tier + W.quality * parts.quality + W.avail * parts.avail +
+    const base = W.tier * parts.tier + W.quality * parts.quality + W.avail * parts.avail +
       W.speed * parts.speed + W.load * parts.load
+    // ── 可用性降权: "从没成功过"的模型不该占着候选位（2026-12-08 加）──
+    // 背景（本机实测）: 21 个模型有流量、零成功，仍在候选链里，每次轮到就是白等一个往返。
+    //   `downUntil` 只压 30 分钟，到期后又回到健康档 —— 于是"每 30 分钟撞一次"。
+    //   这里补的是**跨越多轮 downUntil 过期**的长期信号。
+    // 判据（三条缺一不可）:
+    //   ① `s.model` —— 必须是**模型级**样本。回退到供应商级会把整家连坐（见 winStats 说明）。
+    //   ② `s.n >= 3` —— 样本不够就只是"运气差"，不能定罪（modelQ 里大量模型只有 1 条记录）。
+    //   ③ `s.any === s.n` —— 窗口内**一条成功都没有**（any 数的是"非 code=2"，2 就是成功）。
+    // 只降权**不排除**：池子小时它仍是候选，也仍有恢复路径（见下）。这与 ctxTight / tierShort
+    // 的取舍一致 —— 排除会让"池里全是幽灵"直接变成空链，报一个病因错误的"模型不在池里"。
+    // ⚠ 恢复路径：分数被压到 0.3 倍，只在别的候选都冷却时才轮得到它；一旦真成功一次，
+    //   modelQ 里出现 code=2，`s.any === s.n` 不再成立，降权自动消失。所以不是死锁。
+    const dead = !!(s.model && s.n >= 3 && s.any === s.n)
+    if (dead) {
+      x.noSuccess = true
+      // ⚠ 必须**同步缩放 partsW**，不能只砍返回值：/api/route 直接展示 partsW，
+      //   只砍 score 会让"展示的分解"与"真实排序用的分"分叉 —— 那正是 [7] 那条
+      //   「score 等于各加权分项之和」不变量要防的事（展示分叉比不展示更糟）。
+      for (const k of Object.keys(x.partsW)) x.partsW[k] *= 0.3
+    }
+    return dead ? base * 0.3 : base
   }
   // 分级: 0 = 正常参与竞争; 1 = 平均延迟已确知很慢 / 最近打过去全没成(不领跑, 但仍是可用候选);
   //       2 = 冷却中 / 模型冷却 / 无可用 Key(打过去必然失败, 是唯一的硬门槛)。
@@ -4396,6 +4477,10 @@ function pickChain(model, payload) {
     // 实测吃不下这么大的请求 -> 不领跑(与上面几条同一取舍: 只降档, 不排除)。
     // 理由见 pickChain 里 auto 分支那段: 排除会让"全都嫌大"直接变成空链。
     if (x.ctxTight) why.push('ctx_tight')
+    // ⚠ no_success **刻意不在这里 push**: rankInfo 的档位是 `why.length ? 1 : 0`，
+    //   push 进去就等于把它也降了档位。而可用性只该**降权**(见 scoreOf 里 ×0.3)，
+    //   不该降档 —— 降档会让它跟"档位不够"的候选混在同一档，档位不变量就分不清了。
+    //   原因仍要可见，所以在 pickChain 末尾赋值 demoted 时单独追加。
     return { rank: why.length ? 1 : 0, why }
   }
   const rankOf = (x) => rankInfo(x).rank
@@ -4415,7 +4500,13 @@ function pickChain(model, payload) {
   // 把"真实路由档位"与"不领跑的原因"留在候选对象上, 供 /api/route 展示 ——
   // 原来那个接口只回**列表位置**, 看不出"这个模型为什么排在后面"。排查排序时原因比分数更直接。
   // 交错会重建数组但对象不变, 所以这两个字段能安全活到最后(与 sticky 元数据不同, 那个挂在数组上)。
-  for (const x of chain) { const ri = rankInfo(x); x.routeRank = ri.rank; x.demoted = ri.why }
+  for (const x of chain) {
+    const ri = rankInfo(x)
+    x.routeRank = ri.rank
+    // no_success 只降权不降档，所以它不进 rankInfo 的 why（那会改档位），在这里单独补上，
+    // 让 /api/route 的 demoted 仍能解释"这个候选为什么排在后面"。
+    x.demoted = x.noSuccess ? [...ri.why, 'no_success'] : ri.why
+  }
   // ── 链序交错: 别让同一家的候选挨在一起 ──
   // 分数现在部分是**模型级**的(延迟/质量/可用性), 但同家候选仍常同分(尤其是都没样本时),
   // 纯按分数排会把同一家的候选排成一串。后果: 这家一限流, 链就连续撞同一家,
@@ -6581,904 +6672,972 @@ function authed(req) {
 }
 
 // ---------------- 管理 API ----------------
+// ── 管理接口：路由表 + 独立 handler（2026-12-15 重构）──────────────────────────
+// 为什么拆：handleAdmin 原来是一个 913 行、121 个分支的线性 if 链 —— 24 条路由挤在同一个
+// 函数里，加一条要往下翻、查一条要靠肉眼扫，改一条怕撞到隔壁。拆完每条路由是一个具名函数，
+// 路由表一行就是一张目录。**匹配顺序与原来的 if 链完全一致**（表里靠前的先试），
+// 每条的行为逐字搬迁 —— 这次重构不改任何业务逻辑，只改"代码放在哪"。
+//
+// ⚠ 仍然**不拆文件**：单文件是本项目的卖点（ROADMAP「设计边界」写死），这里只是把一个巨型
+//   函数拆成若干小函数 + 一张表，文件数与依赖数都不变。
+//
+// handler 签名统一为 (req, res, url, bodyStr, m)：m 是正则路由的 match 结果（精确路径路由为
+// undefined）。原来写在 if 外面的 `const mp = url.pathname.match(...)` 现在由路由表统一算好传进来。
+const ADMIN_ROUTES = [
+  { name: "adminState", method: "GET", path: "/api/state", handler: adminState },
+  { name: "adminChanges", method: "GET", path: "/api/changes", handler: adminChanges },
+  { name: "adminUsage", method: "GET", path: "/api/usage", handler: adminUsage },
+  { name: "adminMetrics", method: "GET", path: "/api/metrics", handler: adminMetrics },
+  { name: "adminRoute", method: "GET", path: "/api/route", handler: adminRoute },
+  { name: "adminWhy", method: ["GET","POST"], path: "/api/why", handler: adminWhy },
+  { name: "adminAliases", method: null, path: "/api/aliases", handler: adminAliases },
+  { name: "adminGroups", method: null, path: "/api/groups", handler: adminGroups },
+  { name: "adminConfigExport", method: "POST", path: "/api/config/export", handler: adminConfigExport },
+  { name: "adminConfigImport", method: "POST", path: "/api/config/import", handler: adminConfigImport },
+  { name: "adminSnapshots", method: null, path: "/api/snapshots", handler: adminSnapshots },
+  { name: "adminWhitelistSync", method: "POST", path: "/api/whitelist/sync", handler: adminWhitelistSync },
+  { name: "adminProviderAdd", method: "POST", path: "/api/providers", handler: adminProviderAdd },
+  { name: "adminListModels", method: "POST", path: "/api/listmodels", handler: adminListModels },
+  { name: "adminProviderDelete", method: "DELETE", re: /^\/api\/providers\/([\w-]+)$/, handler: adminProviderDelete },
+  { name: "adminProviderUpdate", method: "POST", re: /^\/api\/providers\/([\w-]+)\/update$/, handler: adminProviderUpdate },
+  { name: "adminProviderKeys", method: null, re: /^\/api\/providers\/([\w-]+)\/keys(?:\/(add|remove|toggle|reset))?$/, handler: adminProviderKeys },
+  { name: "adminFetchFree", method: "POST", path: "/api/fetchfree", handler: adminFetchFree },
+  { name: "adminPromo", method: null, path: "/api/promo", handler: adminPromo },
+  { name: "adminCatalog", method: null, path: "/api/catalog", handler: adminCatalog },
+  { name: "adminModelToggle", method: "POST", re: /^\/api\/providers\/([\w-]+)\/modeltoggle$/, handler: adminModelToggle },
+  { name: "adminUnblock", method: "POST", re: /^\/api\/providers\/([\w-]+)\/unblock$/, handler: adminUnblock },
+  { name: "adminProviderCheck", method: "POST", re: /^\/api\/providers\/([\w-]+)\/check$/, handler: adminProviderCheck },
+  { name: "adminProviderToggleTest", method: null, re: /^\/api\/providers\/([\w-]+)\/(toggle|test)$/, handler: adminProviderToggleTest },
+]
+
 async function handleAdmin(req, res, url, bodyStr) {
-  const seg = url.pathname.split('/').filter(Boolean) // ['api', ...]
-  if (url.pathname === '/api/state' && req.method === 'GET') {
-    // 供应商展开体里的成败数（2026-09-26 修）：原来直接用 p.ok / p.err —— 那是**全期累计**
-    // （写进 config.json、跨重启保留），而用户点开卡片问的是"这家**现在**怎么样"。
-    // 实测这份日志里两个方向都会骗人：openrouter 累计 281/45（看着优秀），最近 50 条却是 21/29；
-    // 反过来 gemini 累计 13/75 看着惨，近 7 天也确实是 1/26。**"最近 50 条"也不够** ——
-    // 某家很久没调用时，那 50 条全是几天前的老数据。所以按**时间窗口**算，不用条数。
-    // ⚠ 刻意不落盘、不给 provider 加持久化字段 —— config.json 一个字节不动，也就不必同步改
-    //   sb-util.cjs 的 VOLATILE_KEYS（"新增运行时会自己写的字段"必踩的那个坑）。
-    // 成本：usageRecords 上限 2000 条，全量遍历 + Date.parse 实测 < 1ms，/api/state 承受得起。
-    const RECENT_MS = 7 * 24 * 3600 * 1000
-    const recentCutoff = Date.now() - RECENT_MS
-    const recentByProv = {}
-    for (const r of usageRecords) {
-      const t = Date.parse(r.at)
-      // 不用 break：记录理论上最新在前，但一旦有时间乱序的脏数据，break 会静默漏统计。
-      if (!(t >= recentCutoff)) continue
-      const a = recentByProv[r.provider] || (recentByProv[r.provider] = { ok: 0, err: 0, n: 0 })
-      a.n++
-      if (r.ok) a.ok++; else a.err++
+  for (const r of ADMIN_ROUTES) {
+    // method 为 null = 不限方法，由 handler 自己判（与原来的 if 条件一致）。
+    if (r.method) {
+      const ok = Array.isArray(r.method) ? r.method.includes(req.method) : r.method === req.method
+      if (!ok) continue
     }
-    // 代理可达性: 走代理的清单源失败时, 仪表盘要能说清"是源挂了还是代理没开"。
-    // 60s 缓存, 所以这个 await 每 60 秒才真的做一次 TCP 探测。
-    const proxyState = await probeProxyAlive()
-    const STATE = {
-      // ⚠ 这里以前回传明文 CFG.gatewayKey, 而 GET 是免鉴权的 —— 本机任何脚本/浏览器扩展
-      // 都能取到 Key, 进而调用全部写接口(改 Key、解除扣费拉黑)。现在只回掩码;
-      // 仪表盘自己需要完整 Key 时, 由服务端在返回 dashboard.html 时注入 window.__GK__。
-      gatewayKey: maskKey(CFG.gatewayKey),
-      // 配置损坏/从备份恢复的告警, 由仪表盘显示成常驻红色提示条
-      configRecovered: CONFIG_RECOVERED,
-      // 异步写盘失败（磁盘满/只读）：写接口早已回 200，用户只能从这里知道"其实没存上"。
-      configWriteError: CONFIG_WRITE_ERROR,
-      port: CFG.port,
-      // 手工把 config.json 里的 port 改了、但还没重启 —— 仪表盘据此提示"重启后生效"。
-      // 不给这个字段的话, 用户改完端口发现"什么都没变", 会以为是自己改错了。
-      portPending: CFG_PORT_PENDING || 0,
-      proxy: CFG.proxy,
-      proxyAlive: proxyState,
-      // 当前管理接口鉴权模式(local = 本机即可信, token = 需要 x-admin-token)。只回模式不回令牌。
-      // 报的是**实际生效**值; authTokenMisconfigured 用于让仪表盘把"配了但没生效"显式提示出来。
-      authMode: effectiveAuthMode(),
-      authTokenMisconfigured: !!(CFG.auth && CFG.auth.mode === 'token' && effectiveAuthMode() !== 'token'),
-      maxConcurrent: Number(CFG.maxConcurrent) || 0,
-      // 防扣费的成绩单（2026-12-01 加）。为什么值得占一个字段：这是本项目**唯一一项竞品给不出的数字**
-      // —— 它们靠"目录说了算"，我们是靠实测把不该进池的模型挡在外面。但"没扣钱"这件事用户看不见，
-      // 沉默的优势等于没有优势。这里把它变成一个可以摆在首屏的数。
-      // 口径（只读内存，零 I/O）：quarantined = 被判"不免费/失效"隔离出池的模型数；
-      // blocked = 实测撞到计费/下架而拉黑的模型数（每日复审会自己解除）；recent7d = 近 7 天新增。
-      guard: (() => {
-        let quarantined = 0, blocked = 0, recent7d = 0
-        const since = Date.now() - 7 * 86400000
-        for (const p of CFG.providers) {
-          for (const v of Object.values(p.quarantine || {})) {
-            quarantined++
-            const at = v && v.at ? new Date(v.at).getTime() : 0
-            if (at >= since) recent7d++
-          }
-          for (const v of Object.values(p.blocked || {})) {
-            blocked++
-            const at = v && v.at ? new Date(v.at).getTime() : 0
-            if (at >= since) recent7d++
-          }
-        }
-        // inPool: 池里现在真正能跑的模型数（与 /v1/models 同口径）。
-        // 用途是"拦截数为 0 时也能说句实话"—— 刚装好的用户没有隔离记录, 但池子已经验过一遍了,
-        // 显示"0 个被拦"等于什么都没说, 显示"N 个全部通过校验"才是有意义的承诺。
-        const inPool = CFG.providers.filter((p) => p.enabled !== false).reduce((n, p) => n + providerModels(p).length, 0)
-        return { quarantined, blocked, total: quarantined + blocked, recent7d, inPool }
-      })(),
-      ruleset: {
-        ...RULESET,
-        whitelist: (() => {
-          const w = loadWhitelist()
-          if (!w) return null
-          const hs = w.hosts || {}
-          return {
-            fetched_at: w.fetched_at,
-            list_date: w.list_date,
-            sources: w.sources || null,
-            hosts: Object.keys(hs).length,
-            // 名单缩水不能只留一个更小的数字: 把"少了谁 / 哪些源缺数据"一起给出去,
-            // 否则用户只能自己发现列表短了一截, 日志里却又没有任何一条 ERROR。
-            droppedHosts: w.droppedHosts || [],
-            degradedSources: w.degradedSources || [],
-            // 免 Key 实测可调用的家数。这批是"巡检无 Key 真调通过、且没有账号所以没有扣费通道"的,
-            // 与"源声称免费"不是一个可信度等级, 仪表盘要能分开说。
-            anonHosts: Object.values(hs).filter((v) => v && v.anon).length,
-            // 供仪表盘展示"白名单里有、但还没接入的免费厂商" —— 名单每天自动更新,
-            // 自动抓到的新厂商会自己出现在这里, 用户不必去别处找
-            hostList: Object.entries(hs).map(([h, v]) => ({ host: h, source: v.source || h, models: (v.models || []).length, anon: !!v.anon, anonModel: v.anonModel || '' })),
-            // 发现源捞到但**未收录**的候选(未实测, 按用户要求不进正式名单/不污染主列表)。
-            // ⚠ 2026-09-21 改成**回名单**而不再只回计数: 用户原话"我不信每次都是那18家,
-            //   总有新的大厂给到免费模型, 比如阶跃星辰"。只回计数等于"发现能力在跑但用户看不见",
-            //   感受就是"名单固死了"。现在挂到仪表盘的独立折叠区, 由用户自己决定要不要接入 ——
-            //   既不污染主列表(仍是独立区块、默认收起), 又让"新厂商"这件事变得可见可选。
-            // ⚠ 口径必须与 candidateList 完全一致(都是 models > 0)。否则 meta 行写"候选 48 家可查"、
-            //   下面面板只列 47 行, 用户一眼就看出对不上 —— 这种"两个数字不一致"最伤信任,
-            //   而它恰恰是用户来问"其他厂商信子准吗"的动机。宁可少报一个, 也不能对不上。
-            candidates: Object.values(w.candidates || {}).filter((v) => ((v && v.models) || []).length > 0).length,
-            candidateList: Object.entries(w.candidates || {})
-              // 0 个模型的候选不进列表: 它所有模型都被 DENY_FREE/NON_CHAT_RE 筛掉了,
-              // 列出来只是一行"0 个免费"的噪音(与 hostList 的 h.models > 0 同一口径)。
-              .filter(([, v]) => (v.models || []).length > 0)
-              .map(([h, v]) => candidateBrief(h, v, w.probe))
-              // 排序: 有中文名的(已知大厂)在前 -> **实测状态**(能匿名列模型的证据最强) ->
-              //       可疑的沉底 -> 模型数降序。
-              // 用户要先看到"阶跃/腾讯/火山", 而不是一堆 `api.xyz.ai` 裸域名或 52 个可疑模型;
-              // 但同样眼熟的厂商之间, "真测过"的应该排在"只是抄来的"前面。
-              .sort((a, b) => (b.label ? 1 : 0) - (a.label ? 1 : 0)
-                || probeRank(a) - probeRank(b)
-                || (a.suspect ? 1 : 0) - (b.suspect ? 1 : 0)
-                || b.models - a.models
-                || a.host.localeCompare(b.host)),
-            // 各数据源的新鲜度：让用户看清"名单到底刷没刷到新东西"，否则会以为是网关没在刷新。
-            // ⚠ 2026-09-25 移除了 mnfst 源（自 2026-08-21 停更）—— 它曾是"厂商行数长期不变"的
-            //   结构性原因；现在新鲜度由 freellm（每日实测）承担，见 WHITELIST_SOURCES 顶部注释。
-            sourceAge: (() => {
-              const src = w.sources || {}
-              const now = Date.now()
-              return Object.entries(src).map(([id, v]) => {
-                const isDate = /^\d{4}-\d{2}-\d{2}$/.test(String(v))
-                const days = isDate ? Math.floor((now - new Date(v + 'T00:00:00Z').getTime()) / 86400000) : null
-                return { id, value: v, live: v === '实时', days, stale: days != null && days >= 7 }
-              })
-            })(),
-          }
-        })(),
-      },
-      // 厂商列表**每次请求都由当前白名单重新推导**（computePresets），所以名单本身就是每天最新的：
-      // 新厂商自动出现、无免费层的自动归到 paid 分组，不存在写死的清单。
-      // 手工改过 config.json 时，热重载合并了什么（2026-10-17）。只在本次进程内有效。
-      configDrift: CFG_DRIFT,
-      presets: computePresets(),
-      providers: CFG.providers.map((p) => ({
-        ...p,
-        // 最近 7 天的成败（口径同「模型使用记录」的卡头）。没记录时是 null，前端退回累计。
-        recent: recentByProv[p.name] || null,
-        api_key: maskKey(p.api_key),
-        // keys[] 只回传数量与掩码串, 绝不外泄明文
-        keys: undefined,
-        // 自定义请求头是 PROV_PURE_KEYS 之一(可手工编辑/热加载), 里面常放 Authorization / api-key。
-        // `...p` 会把它们原样带出去 —— 而 /api/state 在本机模式下免鉴权, 等于给了任何能连端口的人
-        // 一条读明文凭据的通道(2026-11-07 修)。前端从不消费 provider.headers, 直接不回传。
-        headers: undefined,
-        keyCount: (Array.isArray(p.keys) && p.keys.length) ? p.keys.length : (p.api_key ? 1 : 0),
-        // 该家免费判定来源: closed=每日封闭白名单(最准) / open=免费plan视野放行 / heuristic=兜底规则
-        freePolicy: (() => { const w = whitelistFor(p); return w ? (w.openFree ? 'open' : 'closed') : 'heuristic' })(),
-        freeListCount: (() => { const w = whitelistFor(p); return w && !w.openFree ? w.models.length : 0 })(),
-      })),
+    if (r.path) {
+      if (url.pathname !== r.path) continue
+      return await r.handler(req, res, url, bodyStr)
     }
-    // ── 静态大块按内容哈希下发 ──
-    // 实测: /api/state 53KB 里 ruleset(19.8KB) + presets(14.6KB) 占 65%, 而这两块**几乎从不变化**
-    // (白名单每天同步一次, 预设随白名单走)。仪表盘每 8 秒轮询一次, 等于反复搬运同一份 34KB 且
-    // 服务端每次都要重新 computePresets()。
-    // 做法: 算这两块的 sha1 作为版本号; 前端带上它手里的版本(?v=), 一致时**不回这两块**, 前端用缓存。
-    // ⚠ 不带 v(旧页面 / 直接 curl) 时照旧全量回 —— 兼容性优先, 且便于排查。
-    // 前端可能分两次拿到(先全量、后增量), 所以 ruleset 与 presets 各自独立判版本更稳
-    const rV = crypto.createHash('sha1').update(JSON.stringify(STATE.ruleset)).digest('hex').slice(0, 16)
-    const pV = crypto.createHash('sha1').update(JSON.stringify(STATE.presets)).digest('hex').slice(0, 16)
-    const wantR = url.searchParams.get('rv') || ''
-    const wantP = url.searchParams.get('pv') || ''
-    const out = { ...STATE, rulesetV: rV, presetsV: pV }
-    if (wantR === rV) out.ruleset = null      // 未变化: 前端用缓存
-    if (wantP === pV) out.presets = null      // 未变化: 前端用缓存
-    return json(res, 200, out)
-  }
-  if (url.pathname === '/api/changes' && req.method === 'GET') {
-    const cat = loadCatalog()
-    return json(res, 200, { ok: true, updated_at: cat ? cat.updated_at : null, changes: (cat && cat.changes) || [] })
-  }
-  // 候选级事件日志的查询口。默认仍返回 100 条(兼容老仪表盘), 但支持过滤/分页 ——
-  // 日志上限提到 2000 之后, "整份倒给前端、前端自己 slice" 这种用法就不合适了。
-  if (url.pathname === '/api/usage' && req.method === 'GET') {
-    const q = url.searchParams
-    const limit = Math.max(1, Math.min(1000, Number(q.get('limit')) || 100))
-    const prov = (q.get('provider') || '').trim()
-    const mdl = (q.get('model') || '').trim()
-    const rid = (q.get('id') || '').trim()
-    const okF = q.get('ok')   // '1'=只看成功 / '0'=只看失败 / 缺省=全部
-    let list = usageRecords
-    if (prov) list = list.filter((x) => x.provider === prov)
-    // 模型名走**子串**匹配, 不做精确匹配: 仪表盘那个框写着"搜模型名", 而全名往往很长
-    // (gemini-3.8-flash-preview), 要求用户敲全才出结果等于没有这个功能。
-    // provider 仍是精确匹配 —— 它是下拉框, 值由服务端给, 不存在"用户敲不准"的问题。
-    if (mdl) { const m = mdl.toLowerCase(); list = list.filter((x) => String(x.model || '').toLowerCase().includes(m)) }
-    if (rid) list = list.filter((x) => x.id === rid)
-    if (okF === '1') list = list.filter((x) => x.ok)
-    else if (okF === '0') list = list.filter((x) => !x.ok)
-    const okCount = list.reduce((a, x) => a + (x.ok ? 1 : 0), 0)
-    return json(res, 200, {
-      ok: true,
-      total: usageRecords.length,          // 日志里一共多少条
-      matched: list.length,                // 命中过滤条件的有多少条
-      okCount, failCount: list.length - okCount,
-      records: list.slice(0, limit),
-    })
-  }
-  // 请求级指标时序 —— 仪表盘所有图表的唯一数据源。只读、免鉴权(不含任何密钥)。
-  // ?hours=24(1~168, 默认 24)
-  if (url.pathname === '/api/metrics' && req.method === 'GET') {
-    // ⚠ 不能写 `Number(get('hours')) || 24`: hours=0 时 `0 || 24` 会得到 24, 而下限是 1。
-    // 区分"没传"和"传了但很小" —— 没传才用默认值, 传了就按 1~168 钳。
-    const rawH = url.searchParams.get('hours')
-    const hours = (rawH === null || rawH.trim() === '') ? 24 : Math.max(1, Math.min(METRICS_HOURS, Number(rawH) || 1))
-    const series = metricsSeries(hours)
-    const totals = series.reduce((a, b) => {
-      a.n += b.n; a.ok += b.ok; a.fail += b.fail; a.abort += b.abort
-      a.tin += b.tin; a.tout += b.tout
-      for (const [k, v] of Object.entries(b.prov || {})) a.prov[k] = (a.prov[k] || 0) + v
-      return a
-    }, { n: 0, ok: 0, fail: 0, abort: 0, tin: 0, tout: 0, prov: {} })
-    // ⚠ 成功率的分母不含 abort: 用户自己点"停止"不该拉低成功率, 否则越爱中断的人越像"网关不行"
-    const denom = totals.ok + totals.fail
-    totals.success_rate = denom ? Math.round((totals.ok / denom) * 1000) / 10 : null
-    totals.overall = metricsOverall(hours)
-    return json(res, 200, {
-      ok: true, hours,
-      from: series.length ? series[0].t : null,
-      to: series.length ? series[series.length - 1].t : null,
-      totals, series,
-      metrics_updated_at: metricsState.updated_at,
-    })
-  }
-  // 只读: 解释 auto 会怎么排。**按需排查用, 不往仪表盘上挂** ——
-  // 它给的是一个"假想请求"下的排序, 而每次 auto 的真实情景都不一样(工具数量、轮数、上下文长短
-  // 都会改变权重), 把某一次的排序快照摆到页面上只会误导。
-  // 真要看"这次为什么选它", 带参数问这个接口即可。
-  // 参数: ?tools=1(带工具) &messages=8(轮数) &chars=50000(正文规模) &n=12(看前几名)
-  if (url.pathname === '/api/route' && req.method === 'GET') {
-    const q = url.searchParams
-    const n = Math.max(1, Math.min(50, Number(q.get('n')) || 12))
-    const msgs = []
-    const turns = Math.max(1, Math.min(200, Number(q.get('messages')) || 1))
-    const chars = Math.max(0, Math.min(2000000, Number(q.get('chars')) || 0))
-    for (let i = 0; i < turns; i++) msgs.push({ role: i % 2 ? 'assistant' : 'user', content: 'x'.repeat(Math.round(chars / turns)) })
-    const payload = { model: 'auto', messages: msgs }
-    // ask=<文本>: 把最后一条用户消息换成这句话 —— 用来排查**任务类型**的判定。
-    // detectTask 只看最后一条 user 消息(见其注释), 所以这里换掉它就能复现"某句话会被判成什么题"。
-    // 例: /api/route?ask=帮我写个排序函数   -> 响应里的 task 会变成 code, 代码模型随之升档。
-    const ask = q.get('ask')
-    // ⚠ 换的是**最后一条 user 消息**, 不是"最后一条消息" —— detectTask 只看前者(见其注释)。
-    //   原来写的是 msgs[msgs.length-1], 而 messages 为偶数时最后一条是 assistant, 于是
-    //   `?ask=` 这个排查入口在偶数轮次下**静默失效**(task 恒为 general), 差点让人误判
-    //   "任务类型判定没生效"。排查入口自己先出 bug 是最坑的一种。
-    if (ask) for (let i = msgs.length - 1; i >= 0; i--) { if (msgs[i].role === 'user') { msgs[i].content = ask; break } }
-    if (q.get('tools') === '1') payload.tools = [{ type: 'function', function: { name: 'demo', parameters: { type: 'object' } } }]
-    // vision=1: 把最后一条消息的 content 换成"文字 + 图片"数组 —— 用来排查**带图请求**的排序。
-    // 带图时"名字无视觉信号"的模型会被降档(见 pickChain 的 visionMismatch), 这个开关就是它的排查入口。
-    const wantsVision = q.get('vision') === '1'
-    if (wantsVision) {
-      // 同样挂在**最后一条 user 消息**上(真实客户端就是往用户那一轮附图), 而不是"最后一条消息"
-      for (let i = msgs.length - 1; i >= 0; i--) {
-        if (msgs[i].role !== 'user') continue
-        msgs[i].content = [{ type: 'text', text: String(msgs[i].content || 'x') }, { type: 'image_url', image_url: { url: 'data:image/png;base64,iVBORw0KGgo=' } }]
-        break
-      }
-    }
-    // model=<名字>: 换掉被测模型名 —— 用来排查**路由组**与显式写法的排序。
-    // 不传就是 auto, 老行为一个字节不变。组名/别名照样能传, 因为 pickChain 就是按名字解析的。
-    // ⚠ 只调用一次 pickChain: 传了 model 就不要再先算一遍 auto(那是白跑一次全池排序)。
-    const modelQ = String(q.get('model') || 'auto').trim() || 'auto'
-    const chain = pickChain(modelQ, payload)
-    return json(res, 200, {
-      ok: true,
-      model: modelQ,
-      // 组被认出来没有 —— 名字拼错时这里是 null, 而 candidates 会变成 0, 一眼就能定位。
-      group: resolveGroup(resolveAlias(modelQ)),
-      request_tier: chain._reqTier,
-      task: chain._task,
-      weights: weightsFor(chain._reqTier),
-      candidates: chain.length,
-      vision: wantsVision,
-      top: chain.slice(0, n).map((x, i) => {
-        const p = x.ref
-        // 直接读排序时真正用过的分数与加权分项，**不重算** —— 见 pickChain 里 partsW 的说明
-        const pw = x.partsW || {}
-        return {
-          rank: i + 1, provider: p.name, model: x.model,
-          score: Math.round((x.score || 0) * 1000) / 1000,
-          tier: modelTier(x.model, chain._task),
-          ttfb_ms: (p.modelLat && p.modelLat[x.model]) || p.latency || null,
-          tokps: (p.modelTokps && p.modelTokps[x.model]) || p.tokps || null,
-          rpm_cap: p.rpmCap || null, rpm_now: recentReqs(p.id),
-          quality_err: qualityErrRate(p), samples: x.samples || null,
-          cooling: !!((p.cooldownUntil || 0) > Date.now() || modelCooling(p, x.model, Date.now())),
-          very_slow: isVerySlow(x),
-          // 与 pickChain 里 tierShort 同一条判据(低档模型在复杂题上不领跑) —— 展示必须与真实排序一致
-          tier_short: chain._reqTier >= 2 && x.tier < chain._reqTier,
-          vision_ok: visionLikely(x.model),
-          // 真实路由档位(0 领跑 / 1 不领跑 / 2 硬门槛)与**不领跑的原因**。
-          // 注意与上面的 `rank` 区分: rank 是**列表位置**(1 起), route_rank 才是排序用的档位 ——
-          // 同一个名字曾经让人误读(列表位置看着像档位), 所以这里用不同字段名把两者分开。
-          route_rank: x.routeRank === undefined ? null : x.routeRank,
-          demoted: x.demoted || [],
-          parts: {
-            tier: +(pw.tier || 0).toFixed(3), quality: +(pw.quality || 0).toFixed(3),
-            avail: +(pw.avail || 0).toFixed(3), speed: +(pw.speed || 0).toFixed(3), load: +(pw.load || 0).toFixed(3),
-          },
-        }
-      }),
-    })
-  }
-  // ── 免费判定依据 ──
-  // 回答"这个模型为什么被判免费 / 收费"。与 /api/route 同定位：只读、免鉴权、不含任何密钥。
-  // 判定引擎的每个出口都会说明「哪一层 + 依据是什么」，可被第三方逐条核对 —— 这是判定可审计的前提。
-  // 参数: ?provider=gemini&model=gemini-3-flash-preview
-  if (url.pathname === '/api/why' && (req.method === 'GET' || req.method === 'POST')) {
-    // GET  = 用实时状态判定（上游元数据未知）
-    // POST = 可带上游元数据，跑**完整四层判定** —— 这是判定引擎的自验证入口：
-    //        你不必读 server.mjs，就能自己核对"这个模型凭什么被判免费 / 收费"。
-    //        判定规则的价值全在"可被第三方验证"，所以这个入口是刻意开放的。
-    let pname = ''
-    let model = ''
-    let meta = null
-    let metaGiven = false
-    if (req.method === 'POST') {
-      let b = {}
-      try { b = JSON.parse(bodyStr || '{}') } catch { return json(res, 400, { ok: false, error: '请求体不是合法 JSON' }) }
-      pname = String((b && b.provider) || '').trim()
-      model = String((b && b.model) || '').trim()
-      if (b && b.meta && typeof b.meta === 'object') { meta = b.meta; metaGiven = true }
-    } else {
-      pname = String(url.searchParams.get('provider') || '').trim()
-      model = String(url.searchParams.get('model') || '').trim()
-    }
-    if (!pname || !model) return json(res, 400, { ok: false, error: '需要 provider 与 model 两个参数' })
-    const p = (CFG.providers || []).find((x) => String(x.name || '').toLowerCase() === pname.toLowerCase())
-    if (!p) {
-      return json(res, 404, {
-        ok: false,
-        error: `没有名为 ${pname} 的供应商`,
-        providers: (CFG.providers || []).map((x) => x.name),
-      })
-    }
-    // live：实时判定。GET 时 meta 未知（上游元数据在扫描结束后就丢弃了，复现不了「元数据层」）；
-    // POST 时用请求体给的 meta，四层判定全跑。两者结论不一致时，以"谁掌握了元数据"为准。
-    const v = judgeFree(p.name, model, meta, p)
-    const wl = whitelistFor(p)
-    const q = (p.quarantine && p.quarantine[model]) || null
-    // catalog：最近一次目录扫描**当时**留下的判定依据（why = 判定所在层 + 该厂商的白名单来源）。
-    // 与 live 的差异本身就是信息 —— catalog 说 whitelist、live 说 closed-list，通常意味着
-    // 它已从免费名单里掉了出去。
-    const cat = loadCatalog()
-    const ce = cat && Array.isArray(cat.providers) ? cat.providers.find((x) => x.name === p.name) : null
-    const cm = ce && Array.isArray(ce.models)
-      ? ce.models.find((x) => x.id === model || normId(x.id) === normId(model))
-      : null
-    return json(res, 200, {
-      ok: true,
-      provider: p.name,
-      model,
-      free: v.free,
-      layer: v.layer,
-      reason: v.reason,
-      meta_available: metaGiven,
-      catalog: cm
-        ? { why: cm.why || null, source: ce.why_source || null, at: cat.updated_at || null, rec: !!cm.rec }
-        : null,
-      whitelist: wl
-        ? {
-          source: wl.source || null,
-          openFree: !!wl.openFree,
-          hybrid: !!wl.hybrid,
-          models: wl.models.length,
-          hit: wl.models.some((x) => sameId(x, model)),
-        }
-        : null,
-      // 判定结果与实际去向应当一致：判免费却在池外，就是 quarantine/blocked/手动停用造成的，逐一列出。
-      in_pool: providerModels(p).includes(model),
-      blocked: !!(p.blocked && p.blocked[model]),
-      quarantine: q,
-      disabled: !!(p.disabledModels && p.disabledModels[model]),
-    })
-  }
-  // ── 模型别名 ──
-  // GET 返回全部; POST {name, target} 新增/更新, target 为空串则删除该条。
-  // 增删改合成一个端点而不是 REST 三件套: 别名就是一张很小的映射表, 拆成三个端点只会让
-  // 调用方多写两段代码, 没有任何好处。
-  if (url.pathname === '/api/aliases') {
-    if (req.method === 'GET') return json(res, 200, { ok: true, aliases: CFG.aliases || {} })
-    if (req.method === 'POST') {
-      let body
-      try { body = JSON.parse(bodyStr || '{}') } catch { return json(res, 400, { error: 'invalid json' }) }
-      const name = String(body.name || '').trim()
-      const target = String(body.target == null ? '' : body.target).trim()
-      CFG.aliases = CFG.aliases || {}
-      if (!target) {
-        if (!CFG.aliases[name]) return json(res, 404, { error: `别名 ${name} 不存在` })
-        delete CFG.aliases[name]
-        saveConfig()
-        return json(res, 200, { ok: true, removed: name, aliases: CFG.aliases })
-      }
-      const bad = aliasProblem(name, target)
-      if (bad) return json(res, 400, { error: bad })
-      // 只解析一层是硬约束: 目标本身若是别名, a→b→a 就永远转不出来(见 resolveAlias)。
-      if (CFG.aliases[target]) return json(res, 400, { error: `目标 ${target} 本身是一个别名; 别名不能指向别名(只解析一层)` })
-      CFG.aliases[name] = target
-      saveConfig()
-      return json(res, 200, { ok: true, aliases: CFG.aliases })
-    }
-  }
-  // ── 路由组 ──
-  // GET 返回全部; POST {name, members:[...]} 新增/更新, members 为空数组则删除该组。
-  // 与 /api/aliases 同一取舍: 一张很小的映射表, 合成一个端点而不是 REST 三件套。
-  if (url.pathname === '/api/groups') {
-    if (req.method === 'GET') return json(res, 200, { ok: true, groups: CFG.groups || {} })
-    if (req.method === 'POST') {
-      let body
-      try { body = JSON.parse(bodyStr || '{}') } catch { return json(res, 400, { error: 'invalid json' }) }
-      const name = String(body.name || '').trim()
-      const members = Array.isArray(body.members) ? body.members.map((m) => String(m).trim()).filter(Boolean) : []
-      CFG.groups = CFG.groups || {}
-      if (!members.length) {
-        if (!CFG.groups[name]) return json(res, 404, { error: `路由组 ${name} 不存在` })
-        delete CFG.groups[name]
-        saveConfig()
-        return json(res, 200, { ok: true, removed: name, groups: CFG.groups })
-      }
-      const bad = groupProblem(name, members)
-      if (bad) return json(res, 400, { error: bad })
-      CFG.groups[name] = members
-      saveConfig()
-      return json(res, 200, { ok: true, groups: CFG.groups })
-    }
-  }
-  // ── 配置导出 / 导入 ──
-  // 换机器、备份、或手工改坏了之后的恢复通道。
-  // ⚠ 导出内容**含各家明文 API Key**, 与 /api/state 的"只回掩码"策略正好相反 —— 这不是矛盾:
-  //   掩码是为了防"本机任意脚本顺手偷 Key", 而导出是用户自己要备份, 给掩码等于没导出。
-  //   两道防线: ① 必须通过管理鉴权(createServer 里已挡); ② 走 POST 而不是 GET ——
-  //   GET 的完整 URL 会被浏览器历史、代理日志、Referer 留痕, POST 的正文不会。
-  if (url.pathname === '/api/config/export' && req.method === 'POST') {
-    return json(res, 200, {
-      ok: true,
-      exported_at: new Date().toISOString(),
-      warning: '本文件含各家 API Key 明文, 请勿同步到网盘或提交仓库',
-      config: CFG,
-    })
-  }
-  if (url.pathname === '/api/config/import' && req.method === 'POST') {
-    let body
-    try { body = JSON.parse(bodyStr || '{}') } catch { return json(res, 400, { error: 'invalid json' }) }
-    const incoming = body && body.config ? body.config : body
-    const bad = configProblem(incoming)
-    if (bad) return json(res, 400, { error: bad })
-    // 先落一份当前配置的备份 —— 与结构迁移同一套思路: 出事能原样退回去。
-    const ts = new Date().toISOString().replace(/[:.]/g, '-')
-    const bak = CONFIG_PATH + '.import-bak.' + ts
-    try { fs.copyFileSync(CONFIG_PATH, bak) } catch (e) { return json(res, 500, { error: '备份当前配置失败, 已放弃导入: ' + ((e && e.message) || e) }) }
-    // 只覆盖白名单字段: 导入文件里多出来的杂键不会污染内存配置(它可能是别的版本的产物)。
-    const KEEP = ['providers', 'aliases', 'proxy', 'port', 'gatewayKey', 'auth', 'maxConcurrent']
-    const applied = []
-    for (const k of KEEP) if (k in incoming) { CFG[k] = incoming[k]; applied.push(k) }
-    if (!CFG.aliases || typeof CFG.aliases !== 'object') CFG.aliases = {}
-    saveConfig()
-    return json(res, 200, { ok: true, applied, backup: path.basename(bak), providers: CFG.providers.length, note: '已生效; 重启网关后全部生效(端口/代理改动需重启)' })
-  }
-  // ── 配置快照: 存 / 列 / 回滚 / 删（2026-10-17）────────────────────────────
-  // 为什么需要: 本项目**没有 git**，改坏 config.json 之后唯一的退路是 .prev，而它只保留上一版。
-  // 快照 = 用户主动打的时间点（改大动作之前存一个）。回滚只覆盖纯配置键，见 snapshotMerge。
-  if (url.pathname === '/api/snapshots') {
-    if (req.method === 'GET') {
-      const items = []
-      try {
-        for (const f of fs.readdirSync(__dirname)) {
-          const m = f.match(/^config\.json\.snap-(.+)$/)
-          if (!m) continue
-          const full = path.join(__dirname, f)
-          let st
-          try { st = fs.statSync(full) } catch { continue }
-          let providers = 0, at = st.mtime.toISOString()
-          try { const j = JSON.parse(fs.readFileSync(full, 'utf8')); providers = (j.providers || []).length; at = j.__snapshot_at || at } catch {}
-          items.push({ name: m[1], at, providers, bytes: st.size })
-        }
-      } catch {}
-      items.sort((a, b) => String(b.at).localeCompare(String(a.at)))
-      return json(res, 200, { ok: true, items })
-    }
-    if (req.method === 'POST') {
-      let body
-      try { body = JSON.parse(bodyStr || '{}') } catch { return json(res, 400, { error: 'invalid json' }) }
-      const action = String(body.action || 'save')
-      // 文件名即用户输入 —— 必须过滤掉路径分隔符与空白，否则 ../ 能写到目录外
-      const name = String(body.name || '').trim().replace(/[\\/:*?"<>|\s]+/g, '_').replace(/^\.+/, '').slice(0, 24)
-      if (action === 'save') {
-        if (!name) return json(res, 400, { error: '快照名不能为空' })
-        const data = JSON.parse(JSON.stringify(CFG))
-        data.__snapshot_at = new Date().toISOString()
-        try { writeJsonAtomic(path.join(__dirname, 'config.json.snap-' + name), data) } catch (e) { return json(res, 500, { error: '写快照失败: ' + ((e && e.message) || e) }) }
-        return json(res, 200, { ok: true, name, providers: (CFG.providers || []).length })
-      }
-      if (!name) return json(res, 400, { error: '缺少快照名' })
-      const full = path.join(__dirname, 'config.json.snap-' + name)
-      if (!fs.existsSync(full)) return json(res, 404, { error: '没有这个快照' })
-      if (action === 'delete') {
-        try { fs.unlinkSync(full) } catch (e) { return json(res, 500, { error: '删除失败: ' + ((e && e.message) || e) }) }
-        return json(res, 200, { ok: true, deleted: name })
-      }
-      if (action === 'restore') {
-        let snap
-        try { snap = JSON.parse(fs.readFileSync(full, 'utf8')) } catch { return json(res, 400, { error: '快照文件不是合法 JSON' }) }
-        if (!snap || typeof snap !== 'object' || !Array.isArray(snap.providers)) return json(res, 400, { error: '快照内容不像一份配置' })
-        // 回滚前先把当前配置留档 —— 回滚本身也是一次破坏性操作，必须可撤销。
-        const ts = new Date().toISOString().replace(/[:.]/g, '-')
-        const bak = CONFIG_PATH + '.pre-restore.' + ts
-        try { fs.copyFileSync(CONFIG_PATH, bak) } catch (e) { return json(res, 500, { error: '备份当前配置失败, 已放弃回滚: ' + ((e && e.message) || e) }) }
-        const merged = snapshotMerge(CFG, snap)
-        for (const k of Object.keys(CFG)) delete CFG[k]
-        Object.assign(CFG, merged)
-        if (!CFG.aliases || typeof CFG.aliases !== 'object') CFG.aliases = {}
-        saveConfig()
-        return json(res, 200, {
-          ok: true, restored: name, backup: path.basename(bak),
-          providers: (CFG.providers || []).length,
-          note: '配置已回滚; 冷却/拉黑等运行时状态保留当前值',
-        })
-      }
-      return json(res, 400, { error: '未知 action: ' + action })
-    }
-  }
-  // 手动立即同步免费白名单（每日自动之外的兜底入口）
-  if (url.pathname === '/api/whitelist/sync' && req.method === 'POST') {
-    // ⚠ 同步进行中时**不能**报"同步失败" —— 那会让用户以为源挂了。
-    //   网关启动时本来就会自动同步一轮（要拉 models.dev 的 4.7MB），用户在这期间点「同步白名单」
-    //   必然撞上 _wlSyncing：syncUpstreamWhitelist() 直接 return undefined -> ok=false
-    //   -> 前端弹"同步失败（网络不通或源不可用）"。实测耗时 0.008s 就返回，文案却指向网络问题。
-    if (_wlSyncing) return json(res, 200, { ok: false, busy: true, error: '同步正在进行中（首次要拉 models.dev 的 4.7MB 清单，约 1–3 分钟），稍后刷新即可' })
-    // ?force=1（或 body.force）: 跳过"源没变就沿用"的短路，强制按各源当前内容重建。
-    // 典型场景: 名单里少了几家、但各源都回 304 —— 不 force 就只能等源更新或删快照。
-    let forceBody = null
-    try { forceBody = bodyStr ? JSON.parse(bodyStr) : null } catch {}
-    const force = url.searchParams.get('force') === '1' || !!(forceBody && forceBody.force)
-    const ok = await syncUpstreamWhitelist({ force })
-    const w = loadWhitelist()
-    return json(res, 200, {
-      ok, forced: force || undefined,
-      synced: ok && w ? { fetched_at: w.fetched_at, list_date: w.list_date, sources: w.sources || null, hosts: Object.keys(w.hosts).length } : null,
-      error: ok ? undefined : '同步失败（网络不通或源不可用），已沿用本地缓存名单',
-    })
-  }
-  if (url.pathname === '/api/providers' && req.method === 'POST') {
-    let body
-    try { body = JSON.parse(bodyStr) } catch { return json(res, 400, { error: 'invalid json' }) }
-    const picked = Array.isArray(body.models) ? body.models.filter(Boolean) : []
-    // 手动填写的模型名单独传(见 dashboard 的 manual_model 输入框): 它们没经过 /api/fetchfree 的
-    // isFree 过滤, 是唯一需要补校验的来源。
-    const manual = Array.isArray(body.manual) ? body.manual.map((x) => String(x).trim()).filter(Boolean) : []
-    // ⚠ picked 的信任边界（2026-11-07 修）：它只是「客户端说这些是扫描来的」。
-    //   · **服务端确实拉到过**该 base_url 的免费列表时，列表内的 id 免检 —— /api/fetchfree
-    //     已经按上游元数据判过一次免费，这里再判会误伤"靠元数据判免费"的模型。
-    //   · 列表外 / 没有扫描记录：一律过免费闸门（隔离，但**不拒绝请求**）。
-    //     拒绝会破坏"脚本/测试直接指定模型"这种合法用法（batch1 SSRF、batch2 缓存两组实测撞上）。
-    //   这不是安全边界（能调管理接口的人本来就能改 config.json），是零成本的纵深防御。
-    const trusted = trustedFreeIds(body.base_url, body.api_key)
-    const pickedOk = trusted ? picked.filter((id) => trusted.has(String(id))) : []
-    const pickedRest = picked.filter((id) => !pickedOk.includes(id))
-    const models = [...picked, ...manual]
-    if (!models.length) return json(res, 400, { error: '至少选择一个模型' })
-    for (const k of ['name', 'base_url', 'api_key']) if (!body[k]) return json(res, 400, { error: `缺少字段 ${k}` })
-    try { body.base_url = normalizeBaseUrl(body.base_url) } catch (e) { return json(res, 400, { error: e.message }) }
-    if (CFG.providers.some((p) => p.name === body.name)) body.name += '-' + Date.now().toString(36)
-    const provider = {
-      id: crypto.randomUUID(),
-      name: body.name,
-      label: body.label || body.name,
-      base_url: body.base_url,
-      api_key: body.api_key,
-      model: models[0],
-      models,
-      needs_proxy: !!body.needs_proxy,
-      enabled: true,
-      ok: 0, err: 0, cooldownUntil: 0, lastError: '',
-    }
-    CFG.providers.push(provider)
-    // 免费校验闸门: 手动填写的 + 扫描记录之外的 picked 都要过（详见 gateUnverifiedModels 注释）
-    const unverified = [...gateUnverifiedModels(provider, pickedRest), ...gateUnverifiedModels(provider, manual)]
-    saveConfig()
-    // 新加的供应商立刻扫一次免费池, 目录/推荐即时更新(无需等下一次 6 小时轮询)
-    refreshCatalogSafe().catch((e) => console.error('[catalog]', e.message))
-    return json(res, 200, { ok: true, id: provider.id, unverified })
-  }
-  if (url.pathname === '/api/listmodels' && req.method === 'POST') {
-    let body
-    try { body = JSON.parse(bodyStr) } catch { return json(res, 400, { error: 'invalid json' }) }
-    let p = CFG.providers.find((x) => x.id === body.id)
-    if (!p) p = { base_url: body.base_url, api_key: body.api_key, needs_proxy: !!body.needs_proxy }
-    if (!p.base_url || !p.api_key) return json(res, 400, { error: '缺少 base_url 或 api_key' })
-    listUpstreamModels(p)
-      .then((models) => json(res, 200, { ok: true, models }))
-      .catch((e) => json(res, 200, { ok: false, error: e.message }))
-    return
-  }
-  const mp = url.pathname.match(/^\/api\/providers\/([\w-]+)$/)
-  if (mp && req.method === 'DELETE') {
-    CFG.providers = CFG.providers.filter((p) => p.id !== mp[1])
-    saveConfig()
-    return json(res, 200, { ok: true })
-  }
-  const up1 = url.pathname.match(/^\/api\/providers\/([\w-]+)\/update$/)
-  if (up1 && req.method === 'POST') {
-    const p = CFG.providers.find((x) => x.id === up1[1])
-    if (!p) return json(res, 404, { error: 'not found' })
-    let body
-    try { body = JSON.parse(bodyStr) } catch { return json(res, 400, { error: 'invalid json' }) }
-    const prevPool = new Set(p.models || [])
-    if (Array.isArray(body.models) && body.models.length) { p.models = body.models; p.model = body.models[0] }
-    else if (body.model) { p.model = body.model; p.models = [body.model] }
-    // 同一道免费校验闸门: 只校验"本次新写进来的"模型 —— 池里原有的早经目录扫描验证过,
-    // 重复校验会因拿不到元数据而把"靠元数据判免费"的模型误伤成未验证。
-    const unverified = gateUnverifiedModels(p, (p.models || []).filter((m) => !prevPool.has(m)))
-    if (Array.isArray(body.keys) && body.keys.length) {
-      p.keys = body.keys.map((k) => String(k).trim()).filter(Boolean)
-      p.api_key = p.keys[0]
-      p.keyCooldown = {}
-      // 整份替换 Key 列表 = 下标全部作废, 逐 Key 的统计与启停必须一起清掉,
-      // 否则旧的"第 2 把已停用"会莫名其妙套到新的第 2 把上
-      p.keyStats = {}; p.keyDisabled = {}
-    } else if (body.api_key) {
-      p.api_key = body.api_key; p.keys = [body.api_key]
-      p.keyCooldown = {}; p.keyStats = {}; p.keyDisabled = {}
-    }
-    p.cooldownUntil = 0; p.err = 0
-    saveConfig()
-    return json(res, 200, { ok: true, unverified })
-  }
-  // ---------------- 逐 Key 精细管理 ----------------
-  // 一个供应商可以配多把 Key 轮换, 但原来只有"整体覆盖粘贴"一个入口, 而且看不见每把 Key 的健康 ——
-  // 某把 Key 悄悄失效后, 用户只能从"这家最近老失败"里猜。这里补上逐 Key 的读与改。
-  // ⚠ 全部接口(含 list)都要求网关 Key: 掩码虽然只露前 6 后 4, 但那是密钥的一部分,
-  // 没有理由让免鉴权的 GET 就能枚举出来。
-  const km = url.pathname.match(/^\/api\/providers\/([\w-]+)\/keys(?:\/(add|remove|toggle|reset))?$/)
-  if (km) {
-    if (!authedAny(req, url)) return json(res, 401, { error: 'Key 管理需要网关 Key' })
-    // ⚠ 供应商的 id 是 UUID, name 才是 groq/gemini 这种可读标识。仪表盘用 id 寻址(精确),
-    // 但人用 curl 排查时手上只有名字 —— 这里两种都认, 否则"用名字查一下这把 Key 的状态"
-    // 会得到 404, 而用户会以为是"这家没配 Key"。
-    const p = CFG.providers.find((x) => x.id === km[1] || x.name === km[1])
-    if (!p) return json(res, 404, { error: 'not found' })
-    const action = km[2] || 'list'
-    if (action === 'list') return json(res, 200, { ok: true, keys: keyInfoList(p), activeIdx: pickKeyIdx(p, Date.now()), allDisabled: keysAllDisabled(p) })
-    if (req.method !== 'POST') return json(res, 405, { error: '该操作请用 POST' })
-    let kb
-    try { kb = JSON.parse(bodyStr || '{}') } catch { return json(res, 400, { error: 'invalid json' }) }
-    const keys = providerKeys(p)
-    const idxOk = (i) => Number.isInteger(i) && i >= 0 && i < keys.length
-    if (action === 'add') {
-      const k = String(kb.key || '').trim()
-      if (!k) return json(res, 400, { error: '请填写要添加的 Key' })
-      if (keys.includes(k)) return json(res, 400, { error: '这把 Key 已经在该供应商里了' })
-      keys.push(k)
-      p.keys = keys; p.api_key = keys[0]
-      p.cooldownUntil = 0
-      saveConfig()
-      return json(res, 200, { ok: true, keys: keyInfoList(p), added: keys.length - 1 })
-    }
-    if (action === 'remove') {
-      const i = Number(kb.idx)
-      if (!idxOk(i)) return json(res, 400, { error: 'idx 越界' })
-      // ⚠ 不允许删到 0 把: 那会留下一家"永远没有 Key"却仍占着路由池的供应商 ——
-      // 每次路由都会选中它、再白等一个往返才发现没 Key。要清空请直接删供应商。
-      if (keys.length <= 1) return json(res, 400, { error: '至少要保留一把 Key；想清空请直接删除该供应商' })
-      keys.splice(i, 1)
-      reindexKeys(p, i)          // ⚠ 必须在写入新 keys 之前重建索引(见 reindexKeys 说明)
-      p.keys = keys; p.api_key = keys[0]
-      p.cooldownUntil = 0
-      saveConfig()
-      return json(res, 200, { ok: true, keys: keyInfoList(p) })
-    }
-    if (action === 'toggle') {
-      const i = Number(kb.idx)
-      if (!idxOk(i)) return json(res, 400, { error: 'idx 越界' })
-      p.keyDisabled = p.keyDisabled || {}
-      const toEnable = kb.enabled !== undefined ? !!kb.enabled : !!p.keyDisabled[i]
-      if (toEnable) delete p.keyDisabled[i]; else p.keyDisabled[i] = true
-      // 同样不许把最后一把可用 Key 也停掉 —— 那等于把这家静默变成死供应商, 却还在池子里被选中
-      if (keysAllDisabled(p)) {
-        delete p.keyDisabled[i]
-        return json(res, 400, { error: '至少要保留一把启用中的 Key' })
-      }
-      saveConfig()
-      return json(res, 200, { ok: true, keys: keyInfoList(p) })
-    }
-    if (action === 'reset') {
-      const i = Number(kb.idx)
-      p.keyCooldown = p.keyCooldown || {}
-      if (idxOk(i)) delete p.keyCooldown[i]
-      else if (kb.idx === undefined || kb.idx === null) p.keyCooldown = {}   // 不带 idx = 全部解除
-      else return json(res, 400, { error: 'idx 越界' })
-      p.cooldownUntil = 0
-      saveConfig()
-      return json(res, 200, { ok: true, keys: keyInfoList(p) })
-    }
-    return json(res, 400, { error: '未知操作' })
-  }
-  // 添加前: 用表单里的 base_url+key 直接拉取免费模型列表(带推荐标注)
-  if (url.pathname === '/api/fetchfree' && req.method === 'POST') {
-    let body
-    try { body = JSON.parse(bodyStr) } catch { return json(res, 400, { error: 'invalid json' }) }
-    const p = { base_url: body.base_url, api_key: body.api_key, needs_proxy: !!body.needs_proxy }
-    if (!p.base_url || !p.api_key) return json(res, 400, { error: '缺少 base_url 或 api_key' })
-    const pname = (body.name || '').toLowerCase()
-    // 兜底: 上游列表接口没返回 / 拉取失败时, 改用每日同步的免费白名单直接展示,
-    // 免得用户对着"未识别出免费模型"手动猜模型 ID(典型: Cloudflare search 接口无权限或返回空)。
-    // 统一条目构造。两个新标记都是"免费之外"的信息, 用户勾选前应该看到:
-    //   log    = 上游会记录 prompt 用于改进服务(Empero/Kilo-auto/NVIDIA 免费端点都有这条), 敏感数据别用
-    //   router = 路由型模型, 名字不对应固定模型, 由厂商内部转发
-    const mkItem = (id, meta) => ({
-      id, rec: isRecommended(pname, id), promo: promoOf(pname, id), type: '文字对话',
-      log: !!(meta && meta.mayTrainOnYourPrompts),
-      router: isRouterModel({ id, meta }),
-    })
-    const wlFallback = () => {
-      const wl = whitelistFor(p)
-      if (!wl || !Array.isArray(wl.models) || !wl.models.length) return []
-      return wl.models
-        .filter((id) => modelRouteType(id, null).chat && !DENY_FREE.some((re) => re.test(String(id))))
-        .map((id) => mkItem(id, null))
-    }
-    listUpstreamModels(p)
-      .then((list) => {
-        const excluded = list.map((x) => ({ id: x.id, type: modelRouteType(x.id, x.meta) }))
-          .filter((x) => !x.type.chat)
-          .map((x) => ({ id: x.id, kind: x.type.kind }))
-        let free = list.filter((x) => isFree(pname, x.id, x.meta, p)).map((x) => mkItem(x.id, x.meta))
-        let note = excluded.length ? `已自动排除 ${excluded.length} 个非文字对话模型（不会接入 auto）` : ''
-        if (!free.length) {
-          free = wlFallback()
-          if (free.length) note = `${note ? note + '；' : ''}上游列表接口没有识别出免费模型，已按每日同步的免费名单显示 ${free.length} 个`
-        }
-        // 记下「这台机器刚刚真的拉到过这些免费 id」—— /api/providers 只信这份证据，
-        // 不信客户端声称的 picked（防扣费最后一道口子，见 gateUnverifiedModels 注释）。
-        // ⚠ 空列表不算证据：否则"上游没识别出免费模型"之后，所有直接指定的模型都会被隔离。
-        if (free.length) rememberFreeScan(p, free.map((x) => x.id))
-        json(res, 200, { ok: true, total: list.length, models: free, excluded, note, all: list.map((x) => x.id) })
-      })
-      .catch((e) => {
-        const models = wlFallback()
-        if (models.length && !/ACCOUNT_ID/.test(e.message)) {
-          rememberFreeScan(p, models.map((x) => x.id))
-          json(res, 200, { ok: true, total: 0, models, note: `拉取失败（${e.message.slice(0, 80)}），已按每日同步的免费名单显示 ${models.length} 个` })
-        } else {
-          json(res, 200, { ok: false, error: e.message })
-        }
-      })
-    return
-  }
-  // 限时活动公告页巡检状态(含手动触发, 供仪表盘"检查活动"按钮用)
-  if (url.pathname === '/api/promo') {
-    if (url.searchParams.get('refresh') === '1') {
-      watchPromoPages().catch((e) => console.warn('[promo]', e.message))
-      return json(res, 200, { ok: true, refreshing: true, promo: promoStatusPayload() })
-    }
-    return json(res, 200, { ok: true, promo: promoStatusPayload() })
-  }
-  // 聚合目录
-  if (url.pathname === '/api/catalog') {
-    if (url.searchParams.get('refresh') === '1') {
-      // 手动刷新 = 用户明确要"最新的"，所以走**完整链路**: 先同步源, 再扫上游。
-      // 顺序不能反: 白名单是目录扫描的判定依据(判"这个模型免不免费"), 先扫后同步等于
-      // 用旧口径判一遍, 然后立刻还要再判一遍。
-      // ⚠ 白名单没变时同步会走 304 短路、**不会**自己触发扫描, 所以这里必须显式再调一次 ——
-      //   用户点"刷新"要的是"重新看一遍上游", 而不是"确认源没变"。
-      //   (若同步内部已因"源有变化"触发过扫描, refreshCatalogSafe 的 catalogRefreshing 旗标
-      //    会让这一次直接返回, 不会扫两遍。)
-      ;(async () => {
-        try { await syncUpstreamWhitelist() } catch (e) { console.warn('[whitelist] 手动刷新同步失败:', (e && e.message) || e) }
-        refreshCatalogSafe().catch((e) => console.error('[catalog]', e.message))
-      })()
-      return json(res, 200, { ok: true, refreshing: true, catalog: loadCatalog() })
-    }
-    return json(res, 200, { ok: true, catalog: loadCatalog() || (catalogRefreshing ? { refreshing: true } : null) })
-  }
-  // 模型勾选开关: 取消勾选 = 不参与路由(保留在池中, 重新勾选立即生效)
-  const mt = url.pathname.match(/^\/api\/providers\/([\w-]+)\/modeltoggle$/)
-  if (mt && req.method === 'POST') {
-    const p = CFG.providers.find((x) => x.id === mt[1])
-    if (!p) return json(res, 404, { error: 'not found' })
-    let body
-    try { body = JSON.parse(bodyStr) } catch { return json(res, 400, { error: 'invalid json' }) }
-    if (!body.model) return json(res, 400, { error: '缺少 model' })
-    p.disabledModels = p.disabledModels || {}
-    if (body.enabled === false) p.disabledModels[body.model] = { at: new Date().toISOString() }
-    else delete p.disabledModels[body.model]
-    // 默认模型若被停用, 换成第一个启用的
-    if (p.disabledModels[p.model]) {
-      const first = providerModels(p)[0]
-      if (first) p.model = first
-    }
-    saveConfig()
-    return json(res, 200, { ok: true, enabled: body.enabled !== false })
-  }
-  const up2 = url.pathname.match(/^\/api\/providers\/([\w-]+)\/unblock$/)
-  if (up2 && req.method === 'POST') {
-    const p = CFG.providers.find((x) => x.id === up2[1])
-    if (!p) return json(res, 404, { error: 'not found' })
-    let body
-    try { body = JSON.parse(bodyStr) } catch { return json(res, 400, { error: 'invalid json' }) }
-    // 同时解除"永久拉黑"(blocked) 与 "自动隔离"(quarantine)
-    // ⚠ 光删标记不够, 必须把模型**显式放回 p.models** —— 否则这个按钮等于没反应:
-    //   refreshCatalog 的 pool_sync 只把"当前判定免费"的模型写进 p.models
-    //   (`free = r.models.filter(id => !isBlocked(p,id) && !p.quarantine[id])`),
-    //   被隔离/拉黑的模型在那一轮就已经被从池里剔掉了。于是用户点「解除」, 标记没了、
-    //   仪表盘还弹"已放回可用池", 可模型根本不在池里 —— 路由永远选不到它。
-    //   手动解除本身就是"用户确信它免费"的显式人工确认, 放回池是它的语义。
-    if (body.model) {
-      if (p.blocked) delete p.blocked[body.model]
-      if (p.quarantine) delete p.quarantine[body.model]
-      if (body.model && !providerModels(p).includes(body.model)) {
-        p.models = Array.isArray(p.models) ? p.models : []
-        if (!p.models.includes(body.model)) p.models.push(body.model)
-        if (!p.model) p.model = p.models[0]
-      }
-    } else {
-      // 全部解除: 把 blocked/quarantine 里记着的模型名一并放回, 不然"全部解除"只清了标记
-      const back = [...Object.keys(p.blocked || {}), ...Object.keys(p.quarantine || {})]
-      p.blocked = {}
-      p.quarantine = {}
-      p.models = Array.isArray(p.models) ? p.models : []
-      for (const m of back) if (m && !p.models.includes(m)) p.models.push(m)
-      if (!p.model && p.models.length) p.model = p.models[0]
-    }
-    saveConfig()
-    return json(res, 200, { ok: true })
-  }
-  // 一键体检: 对已接入的每个模型发一条最小请求, 主动发现"已转收费 / 已失效"的模型,
-  // 而不是等真实请求撞上 402 才知道。命中计费特征会被立即拉黑。
-  const ck = url.pathname.match(/^\/api\/providers\/([\w-]+)\/check$/)
-  if (ck && req.method === 'POST') {
-    const p = CFG.providers.find((x) => x.id === ck[1])
-    if (!p) return json(res, 404, { error: 'not found' })
-    const models = (p.models && p.models.length) ? p.models : [p.model]
-    const keys = providerKeys(p)
-    const results = await mapLimit(models, 2, async (m) => {
-      const ki = pickKeyIdx(p, Date.now())
-      const key = ki >= 0 ? keys[ki] : (keys[0] || p.api_key)
-      try {
-        const up = await forward(p, { model: m, max_tokens: 4, messages: [{ role: 'user', content: 'ping' }] }, 30000, key)
-        const text = await readBody(up)
-        if (up.statusCode >= 400) {
-          markFail(p, up.statusCode, m, 0, ki, text)
-          const kind = classifyUpstreamError(up.statusCode, text)
-          return { model: m, ok: false, status: up.statusCode, kind, blocked: kind === 'billing' || kind === 'retired', detail: text.slice(0, 160) }
-        }
-        markOk(p, m, ki)
-        return { model: m, ok: true, status: up.statusCode }
-      } catch (e) {
-        markFail(p, 0, m, 0, ki)
-        return { model: m, ok: false, status: 0, error: e.message }
-      }
-    })
-    saveConfig()
-    return json(res, 200, { ok: true, results })
-  }
-  const tp = url.pathname.match(/^\/api\/providers\/([\w-]+)\/(toggle|test)$/)
-  if (tp) {
-    const p = CFG.providers.find((x) => x.id === tp[1])
-    if (!p) return json(res, 404, { error: 'not found' })
-    // 注意: 全项目判定"是否启用"用的是 `enabled !== false`(undefined 也算启用),
-    // 所以这里必须用同一口径取反 —— 若写成 `p.enabled === false`, 对 enabled 为 undefined 的
-    // 供应商首次点击会把它置为 false(停用), 与用户预期正好相反。
-    if (tp[2] === 'toggle') {
-      p.enabled = (p.enabled !== false) ? false : true
-      if (p.enabled) {
-        // ⚠ 启用不是"翻个标志位"那么简单(2026-09-21 用户实测踩到): 原先只 saveConfig 就返回,
-        //   于是重新启用 = 模型立刻回到 auto 路由池, 却**没有任何校验** —— 首次体检最晚 6 小时后
-        //   才轮到它。这中间如果厂商早就换了模型/砍了免费档, 网关会拿一个死模型去撞每条请求。
-        //   实测样本: empero 被停用期间官方把 glm-5.3-flash 换成了 Qwen/Qwen3.8-27B-FP8,
-        //   重新启用后卡片上还挂着 4 天前的旧报错, 模型却已经进了池。
-        // 两件事必须一起做:
-        //   ① 清掉停用期间残留的陈旧状态(旧报错/旧冷却/旧账号标记) —— 它们描述的是"上一段人生",
-        //      继续显示就是谎报(用户原话:"上游故障为什么模型还勾选在里面")。
-        //   ② 立刻扫一轮(含全池体检) —— 做到"启用即体检", 不留零校验窗口。
-        p.lastError = ''
-        p.modelCooldown = {}
-        p.cooldownUntil = 0
-        p.keyCooldown = {}
-        clearAccountIssue(p)
-        saveConfig()
-        refreshCatalogSafe().catch((e) => console.error('[catalog]', e.message))
-      } else {
-        saveConfig()
-      }
-      return json(res, 200, { ok: true, enabled: p.enabled })
-    }
-    // test: 直接向该供应商发一条最小请求
-    forward(p, { model: p.model, max_tokens: 8, messages: [{ role: 'user', content: 'hi' }] }, 45000, providerKeys(p)[0])
-      .then(async (up) => {
-        const text = await readBody(up)
-        if (up.statusCode >= 400) { markFail(p, up.statusCode, p.model, 0, 0, text); json(res, 200, { ok: false, status: up.statusCode, blocked: up.statusCode === 402 || BILLING_RE.test(text), detail: text.slice(0, 300) }) }
-        else { markOk(p, p.model, 0); json(res, 200, { ok: true, status: up.statusCode, detail: text.slice(0, 300) }) }
-      })
-      .catch((e) => { markFail(p, 0, p.model, 0, 0); json(res, 200, { ok: false, error: e.message }) })
-    return
+    const m = r.re.exec(url.pathname)
+    if (!m) continue
+    return await r.handler(req, res, url, bodyStr, m)
   }
   json(res, 404, { error: 'not found' })
 }
+
+// adminState —— /api/state [GET]
+async function adminState(req, res, url, bodyStr, m) {
+  // 供应商展开体里的成败数（2026-09-26 修）：原来直接用 p.ok / p.err —— 那是**全期累计**
+  // （写进 config.json、跨重启保留），而用户点开卡片问的是"这家**现在**怎么样"。
+  // 实测这份日志里两个方向都会骗人：openrouter 累计 281/45（看着优秀），最近 50 条却是 21/29；
+  // 反过来 gemini 累计 13/75 看着惨，近 7 天也确实是 1/26。**"最近 50 条"也不够** ——
+  // 某家很久没调用时，那 50 条全是几天前的老数据。所以按**时间窗口**算，不用条数。
+  // ⚠ 刻意不落盘、不给 provider 加持久化字段 —— config.json 一个字节不动，也就不必同步改
+  //   sb-util.cjs 的 VOLATILE_KEYS（"新增运行时会自己写的字段"必踩的那个坑）。
+  // 成本：usageRecords 上限 2000 条，全量遍历 + Date.parse 实测 < 1ms，/api/state 承受得起。
+  const RECENT_MS = 7 * 24 * 3600 * 1000
+  const recentCutoff = Date.now() - RECENT_MS
+  const recentByProv = {}
+  for (const r of usageRecords) {
+    const t = Date.parse(r.at)
+    // 不用 break：记录理论上最新在前，但一旦有时间乱序的脏数据，break 会静默漏统计。
+    if (!(t >= recentCutoff)) continue
+    const a = recentByProv[r.provider] || (recentByProv[r.provider] = { ok: 0, err: 0, n: 0 })
+    a.n++
+    if (r.ok) a.ok++; else a.err++
+  }
+  // 代理可达性: 走代理的清单源失败时, 仪表盘要能说清"是源挂了还是代理没开"。
+  // 60s 缓存, 所以这个 await 每 60 秒才真的做一次 TCP 探测。
+  const proxyState = await probeProxyAlive()
+  const STATE = {
+    // ⚠ 这里以前回传明文 CFG.gatewayKey, 而 GET 是免鉴权的 —— 本机任何脚本/浏览器扩展
+    // 都能取到 Key, 进而调用全部写接口(改 Key、解除扣费拉黑)。现在只回掩码;
+    // 仪表盘自己需要完整 Key 时, 由服务端在返回 dashboard.html 时注入 window.__GK__。
+    gatewayKey: maskKey(CFG.gatewayKey),
+    // 配置损坏/从备份恢复的告警, 由仪表盘显示成常驻红色提示条
+    configRecovered: CONFIG_RECOVERED,
+    // 异步写盘失败（磁盘满/只读）：写接口早已回 200，用户只能从这里知道"其实没存上"。
+    configWriteError: CONFIG_WRITE_ERROR,
+    port: CFG.port,
+    // 手工把 config.json 里的 port 改了、但还没重启 —— 仪表盘据此提示"重启后生效"。
+    // 不给这个字段的话, 用户改完端口发现"什么都没变", 会以为是自己改错了。
+    portPending: CFG_PORT_PENDING || 0,
+    proxy: CFG.proxy,
+    proxyAlive: proxyState,
+    // 当前管理接口鉴权模式(local = 本机即可信, token = 需要 x-admin-token)。只回模式不回令牌。
+    // 报的是**实际生效**值; authTokenMisconfigured 用于让仪表盘把"配了但没生效"显式提示出来。
+    authMode: effectiveAuthMode(),
+    authTokenMisconfigured: !!(CFG.auth && CFG.auth.mode === 'token' && effectiveAuthMode() !== 'token'),
+    maxConcurrent: Number(CFG.maxConcurrent) || 0,
+    // 防扣费的成绩单（2026-12-01 加）。为什么值得占一个字段：这是本项目**唯一一项竞品给不出的数字**
+    // —— 它们靠"目录说了算"，我们是靠实测把不该进池的模型挡在外面。但"没扣钱"这件事用户看不见，
+    // 沉默的优势等于没有优势。这里把它变成一个可以摆在首屏的数。
+    // 口径（只读内存，零 I/O）：quarantined = 被判"不免费/失效"隔离出池的模型数；
+    // blocked = 实测撞到计费/下架而拉黑的模型数（每日复审会自己解除）；recent7d = 近 7 天新增。
+    guard: (() => {
+      let quarantined = 0, blocked = 0, recent7d = 0
+      const since = Date.now() - 7 * 86400000
+      for (const p of CFG.providers) {
+        for (const v of Object.values(p.quarantine || {})) {
+          quarantined++
+          const at = v && v.at ? new Date(v.at).getTime() : 0
+          if (at >= since) recent7d++
+        }
+        for (const v of Object.values(p.blocked || {})) {
+          blocked++
+          const at = v && v.at ? new Date(v.at).getTime() : 0
+          if (at >= since) recent7d++
+        }
+      }
+      // inPool: 池里现在真正能跑的模型数（与 /v1/models 同口径）。
+      // 用途是"拦截数为 0 时也能说句实话"—— 刚装好的用户没有隔离记录, 但池子已经验过一遍了,
+      // 显示"0 个被拦"等于什么都没说, 显示"N 个全部通过校验"才是有意义的承诺。
+      const inPool = CFG.providers.filter((p) => p.enabled !== false).reduce((n, p) => n + providerModels(p).length, 0)
+      return { quarantined, blocked, total: quarantined + blocked, recent7d, inPool }
+    })(),
+    ruleset: {
+      ...RULESET,
+      whitelist: (() => {
+        const w = loadWhitelist()
+        if (!w) return null
+        const hs = w.hosts || {}
+        return {
+          fetched_at: w.fetched_at,
+          list_date: w.list_date,
+          sources: w.sources || null,
+          hosts: Object.keys(hs).length,
+          // 名单缩水不能只留一个更小的数字: 把"少了谁 / 哪些源缺数据"一起给出去,
+          // 否则用户只能自己发现列表短了一截, 日志里却又没有任何一条 ERROR。
+          droppedHosts: w.droppedHosts || [],
+          degradedSources: w.degradedSources || [],
+          // 免 Key 实测可调用的家数。这批是"巡检无 Key 真调通过、且没有账号所以没有扣费通道"的,
+          // 与"源声称免费"不是一个可信度等级, 仪表盘要能分开说。
+          anonHosts: Object.values(hs).filter((v) => v && v.anon).length,
+          // 供仪表盘展示"白名单里有、但还没接入的免费厂商" —— 名单每天自动更新,
+          // 自动抓到的新厂商会自己出现在这里, 用户不必去别处找
+          hostList: Object.entries(hs).map(([h, v]) => ({ host: h, source: v.source || h, models: (v.models || []).length, anon: !!v.anon, anonModel: v.anonModel || '' })),
+          // 发现源捞到但**未收录**的候选(未实测, 按用户要求不进正式名单/不污染主列表)。
+          // ⚠ 2026-09-21 改成**回名单**而不再只回计数: 用户原话"我不信每次都是那18家,
+          //   总有新的大厂给到免费模型, 比如阶跃星辰"。只回计数等于"发现能力在跑但用户看不见",
+          //   感受就是"名单固死了"。现在挂到仪表盘的独立折叠区, 由用户自己决定要不要接入 ——
+          //   既不污染主列表(仍是独立区块、默认收起), 又让"新厂商"这件事变得可见可选。
+          // ⚠ 口径必须与 candidateList 完全一致(都是 models > 0)。否则 meta 行写"候选 48 家可查"、
+          //   下面面板只列 47 行, 用户一眼就看出对不上 —— 这种"两个数字不一致"最伤信任,
+          //   而它恰恰是用户来问"其他厂商信子准吗"的动机。宁可少报一个, 也不能对不上。
+          candidates: Object.values(w.candidates || {}).filter((v) => ((v && v.models) || []).length > 0).length,
+          candidateList: Object.entries(w.candidates || {})
+            // 0 个模型的候选不进列表: 它所有模型都被 DENY_FREE/NON_CHAT_RE 筛掉了,
+            // 列出来只是一行"0 个免费"的噪音(与 hostList 的 h.models > 0 同一口径)。
+            .filter(([, v]) => (v.models || []).length > 0)
+            .map(([h, v]) => candidateBrief(h, v, w.probe))
+            // 排序: 有中文名的(已知大厂)在前 -> **实测状态**(能匿名列模型的证据最强) ->
+            //       可疑的沉底 -> 模型数降序。
+            // 用户要先看到"阶跃/腾讯/火山", 而不是一堆 `api.xyz.ai` 裸域名或 52 个可疑模型;
+            // 但同样眼熟的厂商之间, "真测过"的应该排在"只是抄来的"前面。
+            .sort((a, b) => (b.label ? 1 : 0) - (a.label ? 1 : 0)
+              || probeRank(a) - probeRank(b)
+              || (a.suspect ? 1 : 0) - (b.suspect ? 1 : 0)
+              || b.models - a.models
+              || a.host.localeCompare(b.host)),
+          // 各数据源的新鲜度：让用户看清"名单到底刷没刷到新东西"，否则会以为是网关没在刷新。
+          // ⚠ 2026-09-25 移除了 mnfst 源（自 2026-08-21 停更）—— 它曾是"厂商行数长期不变"的
+          //   结构性原因；现在新鲜度由 freellm（每日实测）承担，见 WHITELIST_SOURCES 顶部注释。
+          sourceAge: (() => {
+            const src = w.sources || {}
+            const now = Date.now()
+            return Object.entries(src).map(([id, v]) => {
+              const isDate = /^\d{4}-\d{2}-\d{2}$/.test(String(v))
+              const days = isDate ? Math.floor((now - new Date(v + 'T00:00:00Z').getTime()) / 86400000) : null
+              return { id, value: v, live: v === '实时', days, stale: days != null && days >= 7 }
+            })
+          })(),
+        }
+      })(),
+    },
+    // 厂商列表**每次请求都由当前白名单重新推导**（computePresets），所以名单本身就是每天最新的：
+    // 新厂商自动出现、无免费层的自动归到 paid 分组，不存在写死的清单。
+    // 手工改过 config.json 时，热重载合并了什么（2026-10-17）。只在本次进程内有效。
+    configDrift: CFG_DRIFT,
+    presets: computePresets(),
+    providers: CFG.providers.map((p) => ({
+      ...p,
+      // 最近 7 天的成败（口径同「模型使用记录」的卡头）。没记录时是 null，前端退回累计。
+      recent: recentByProv[p.name] || null,
+      api_key: maskKey(p.api_key),
+      // keys[] 只回传数量与掩码串, 绝不外泄明文
+      keys: undefined,
+      // 自定义请求头是 PROV_PURE_KEYS 之一(可手工编辑/热加载), 里面常放 Authorization / api-key。
+      // `...p` 会把它们原样带出去 —— 而 /api/state 在本机模式下免鉴权, 等于给了任何能连端口的人
+      // 一条读明文凭据的通道(2026-11-07 修)。前端从不消费 provider.headers, 直接不回传。
+      headers: undefined,
+      keyCount: (Array.isArray(p.keys) && p.keys.length) ? p.keys.length : (p.api_key ? 1 : 0),
+      // 该家免费判定来源: closed=每日封闭白名单(最准) / open=免费plan视野放行 / heuristic=兜底规则
+      freePolicy: (() => { const w = whitelistFor(p); return w ? (w.openFree ? 'open' : 'closed') : 'heuristic' })(),
+      freeListCount: (() => { const w = whitelistFor(p); return w && !w.openFree ? w.models.length : 0 })(),
+    })),
+  }
+  // ── 静态大块按内容哈希下发 ──
+  // 实测: /api/state 53KB 里 ruleset(19.8KB) + presets(14.6KB) 占 65%, 而这两块**几乎从不变化**
+  // (白名单每天同步一次, 预设随白名单走)。仪表盘每 8 秒轮询一次, 等于反复搬运同一份 34KB 且
+  // 服务端每次都要重新 computePresets()。
+  // 做法: 算这两块的 sha1 作为版本号; 前端带上它手里的版本(?v=), 一致时**不回这两块**, 前端用缓存。
+  // ⚠ 不带 v(旧页面 / 直接 curl) 时照旧全量回 —— 兼容性优先, 且便于排查。
+  // 前端可能分两次拿到(先全量、后增量), 所以 ruleset 与 presets 各自独立判版本更稳
+  const rV = crypto.createHash('sha1').update(JSON.stringify(STATE.ruleset)).digest('hex').slice(0, 16)
+  const pV = crypto.createHash('sha1').update(JSON.stringify(STATE.presets)).digest('hex').slice(0, 16)
+  const wantR = url.searchParams.get('rv') || ''
+  const wantP = url.searchParams.get('pv') || ''
+  const out = { ...STATE, rulesetV: rV, presetsV: pV }
+  if (wantR === rV) out.ruleset = null      // 未变化: 前端用缓存
+  if (wantP === pV) out.presets = null      // 未变化: 前端用缓存
+  return json(res, 200, out)
+}
+
+// adminChanges —— /api/changes [GET]
+async function adminChanges(req, res, url, bodyStr, m) {
+  const cat = loadCatalog()
+  return json(res, 200, { ok: true, updated_at: cat ? cat.updated_at : null, changes: (cat && cat.changes) || [] })
+}
+
+// adminUsage —— /api/usage [GET]
+async function adminUsage(req, res, url, bodyStr, m) {
+  const q = url.searchParams
+  const limit = Math.max(1, Math.min(1000, Number(q.get('limit')) || 100))
+  const prov = (q.get('provider') || '').trim()
+  const mdl = (q.get('model') || '').trim()
+  const rid = (q.get('id') || '').trim()
+  const okF = q.get('ok')   // '1'=只看成功 / '0'=只看失败 / 缺省=全部
+  let list = usageRecords
+  if (prov) list = list.filter((x) => x.provider === prov)
+  // 模型名走**子串**匹配, 不做精确匹配: 仪表盘那个框写着"搜模型名", 而全名往往很长
+  // (gemini-3.8-flash-preview), 要求用户敲全才出结果等于没有这个功能。
+  // provider 仍是精确匹配 —— 它是下拉框, 值由服务端给, 不存在"用户敲不准"的问题。
+  if (mdl) { const m = mdl.toLowerCase(); list = list.filter((x) => String(x.model || '').toLowerCase().includes(m)) }
+  if (rid) list = list.filter((x) => x.id === rid)
+  if (okF === '1') list = list.filter((x) => x.ok)
+  else if (okF === '0') list = list.filter((x) => !x.ok)
+  const okCount = list.reduce((a, x) => a + (x.ok ? 1 : 0), 0)
+  return json(res, 200, {
+    ok: true,
+    total: usageRecords.length,          // 日志里一共多少条
+    matched: list.length,                // 命中过滤条件的有多少条
+    okCount, failCount: list.length - okCount,
+    records: list.slice(0, limit),
+  })
+}
+
+// adminMetrics —— /api/metrics [GET]
+async function adminMetrics(req, res, url, bodyStr, m) {
+  // ⚠ 不能写 `Number(get('hours')) || 24`: hours=0 时 `0 || 24` 会得到 24, 而下限是 1。
+  // 区分"没传"和"传了但很小" —— 没传才用默认值, 传了就按 1~168 钳。
+  const rawH = url.searchParams.get('hours')
+  const hours = (rawH === null || rawH.trim() === '') ? 24 : Math.max(1, Math.min(METRICS_HOURS, Number(rawH) || 1))
+  const series = metricsSeries(hours)
+  const totals = series.reduce((a, b) => {
+    a.n += b.n; a.ok += b.ok; a.fail += b.fail; a.abort += b.abort
+    a.tin += b.tin; a.tout += b.tout
+    for (const [k, v] of Object.entries(b.prov || {})) a.prov[k] = (a.prov[k] || 0) + v
+    return a
+  }, { n: 0, ok: 0, fail: 0, abort: 0, tin: 0, tout: 0, prov: {} })
+  // ⚠ 成功率的分母不含 abort: 用户自己点"停止"不该拉低成功率, 否则越爱中断的人越像"网关不行"
+  const denom = totals.ok + totals.fail
+  totals.success_rate = denom ? Math.round((totals.ok / denom) * 1000) / 10 : null
+  totals.overall = metricsOverall(hours)
+  return json(res, 200, {
+    ok: true, hours,
+    from: series.length ? series[0].t : null,
+    to: series.length ? series[series.length - 1].t : null,
+    totals, series,
+    metrics_updated_at: metricsState.updated_at,
+  })
+}
+
+// adminRoute —— /api/route [GET]
+async function adminRoute(req, res, url, bodyStr, m) {
+  const q = url.searchParams
+  const n = Math.max(1, Math.min(50, Number(q.get('n')) || 12))
+  const msgs = []
+  const turns = Math.max(1, Math.min(200, Number(q.get('messages')) || 1))
+  const chars = Math.max(0, Math.min(2000000, Number(q.get('chars')) || 0))
+  for (let i = 0; i < turns; i++) msgs.push({ role: i % 2 ? 'assistant' : 'user', content: 'x'.repeat(Math.round(chars / turns)) })
+  const payload = { model: 'auto', messages: msgs }
+  // ask=<文本>: 把最后一条用户消息换成这句话 —— 用来排查**任务类型**的判定。
+  // detectTask 只看最后一条 user 消息(见其注释), 所以这里换掉它就能复现"某句话会被判成什么题"。
+  // 例: /api/route?ask=帮我写个排序函数   -> 响应里的 task 会变成 code, 代码模型随之升档。
+  const ask = q.get('ask')
+  // ⚠ 换的是**最后一条 user 消息**, 不是"最后一条消息" —— detectTask 只看前者(见其注释)。
+  //   原来写的是 msgs[msgs.length-1], 而 messages 为偶数时最后一条是 assistant, 于是
+  //   `?ask=` 这个排查入口在偶数轮次下**静默失效**(task 恒为 general), 差点让人误判
+  //   "任务类型判定没生效"。排查入口自己先出 bug 是最坑的一种。
+  if (ask) for (let i = msgs.length - 1; i >= 0; i--) { if (msgs[i].role === 'user') { msgs[i].content = ask; break } }
+  if (q.get('tools') === '1') payload.tools = [{ type: 'function', function: { name: 'demo', parameters: { type: 'object' } } }]
+  // vision=1: 把最后一条消息的 content 换成"文字 + 图片"数组 —— 用来排查**带图请求**的排序。
+  // 带图时"名字无视觉信号"的模型会被降档(见 pickChain 的 visionMismatch), 这个开关就是它的排查入口。
+  const wantsVision = q.get('vision') === '1'
+  if (wantsVision) {
+    // 同样挂在**最后一条 user 消息**上(真实客户端就是往用户那一轮附图), 而不是"最后一条消息"
+    for (let i = msgs.length - 1; i >= 0; i--) {
+      if (msgs[i].role !== 'user') continue
+      msgs[i].content = [{ type: 'text', text: String(msgs[i].content || 'x') }, { type: 'image_url', image_url: { url: 'data:image/png;base64,iVBORw0KGgo=' } }]
+      break
+    }
+  }
+  // model=<名字>: 换掉被测模型名 —— 用来排查**路由组**与显式写法的排序。
+  // 不传就是 auto, 老行为一个字节不变。组名/别名照样能传, 因为 pickChain 就是按名字解析的。
+  // ⚠ 只调用一次 pickChain: 传了 model 就不要再先算一遍 auto(那是白跑一次全池排序)。
+  const modelQ = String(q.get('model') || 'auto').trim() || 'auto'
+  const chain = pickChain(modelQ, payload)
+  return json(res, 200, {
+    ok: true,
+    model: modelQ,
+    // 组被认出来没有 —— 名字拼错时这里是 null, 而 candidates 会变成 0, 一眼就能定位。
+    group: resolveGroup(resolveAlias(modelQ)),
+    request_tier: chain._reqTier,
+    task: chain._task,
+    weights: weightsFor(chain._reqTier),
+    candidates: chain.length,
+    vision: wantsVision,
+    top: chain.slice(0, n).map((x, i) => {
+      const p = x.ref
+      // 直接读排序时真正用过的分数与加权分项，**不重算** —— 见 pickChain 里 partsW 的说明
+      const pw = x.partsW || {}
+      return {
+        rank: i + 1, provider: p.name, model: x.model,
+        score: Math.round((x.score || 0) * 1000) / 1000,
+        tier: modelTier(x.model, chain._task),
+        ttfb_ms: (p.modelLat && p.modelLat[x.model]) || p.latency || null,
+        tokps: (p.modelTokps && p.modelTokps[x.model]) || p.tokps || null,
+        rpm_cap: p.rpmCap || null, rpm_now: recentReqs(p.id),
+        quality_err: qualityErrRate(p), samples: x.samples || null,
+        cooling: !!((p.cooldownUntil || 0) > Date.now() || modelCooling(p, x.model, Date.now())),
+        very_slow: isVerySlow(x),
+        // 与 pickChain 里 tierShort 同一条判据(低档模型在复杂题上不领跑) —— 展示必须与真实排序一致
+        tier_short: chain._reqTier >= 2 && x.tier < chain._reqTier,
+        vision_ok: visionLikely(x.model),
+        // 真实路由档位(0 领跑 / 1 不领跑 / 2 硬门槛)与**不领跑的原因**。
+        // 注意与上面的 `rank` 区分: rank 是**列表位置**(1 起), route_rank 才是排序用的档位 ——
+        // 同一个名字曾经让人误读(列表位置看着像档位), 所以这里用不同字段名把两者分开。
+        route_rank: x.routeRank === undefined ? null : x.routeRank,
+        demoted: x.demoted || [],
+        parts: {
+          tier: +(pw.tier || 0).toFixed(3), quality: +(pw.quality || 0).toFixed(3),
+          avail: +(pw.avail || 0).toFixed(3), speed: +(pw.speed || 0).toFixed(3), load: +(pw.load || 0).toFixed(3),
+        },
+      }
+    }),
+  })
+}
+
+// adminWhy —— /api/why [GET/POST]
+async function adminWhy(req, res, url, bodyStr, m) {
+  // GET  = 用实时状态判定（上游元数据未知）
+  // POST = 可带上游元数据，跑**完整四层判定** —— 这是判定引擎的自验证入口：
+  //        你不必读 server.mjs，就能自己核对"这个模型凭什么被判免费 / 收费"。
+  //        判定规则的价值全在"可被第三方验证"，所以这个入口是刻意开放的。
+  let pname = ''
+  let model = ''
+  let meta = null
+  let metaGiven = false
+  if (req.method === 'POST') {
+    let b = {}
+    try { b = JSON.parse(bodyStr || '{}') } catch { return json(res, 400, { ok: false, error: '请求体不是合法 JSON' }) }
+    pname = String((b && b.provider) || '').trim()
+    model = String((b && b.model) || '').trim()
+    if (b && b.meta && typeof b.meta === 'object') { meta = b.meta; metaGiven = true }
+  } else {
+    pname = String(url.searchParams.get('provider') || '').trim()
+    model = String(url.searchParams.get('model') || '').trim()
+  }
+  if (!pname || !model) return json(res, 400, { ok: false, error: '需要 provider 与 model 两个参数' })
+  const p = (CFG.providers || []).find((x) => String(x.name || '').toLowerCase() === pname.toLowerCase())
+  if (!p) {
+    return json(res, 404, {
+      ok: false,
+      error: `没有名为 ${pname} 的供应商`,
+      providers: (CFG.providers || []).map((x) => x.name),
+    })
+  }
+  // live：实时判定。GET 时 meta 未知（上游元数据在扫描结束后就丢弃了，复现不了「元数据层」）；
+  // POST 时用请求体给的 meta，四层判定全跑。两者结论不一致时，以"谁掌握了元数据"为准。
+  const v = judgeFree(p.name, model, meta, p)
+  const wl = whitelistFor(p)
+  const q = (p.quarantine && p.quarantine[model]) || null
+  // catalog：最近一次目录扫描**当时**留下的判定依据（why = 判定所在层 + 该厂商的白名单来源）。
+  // 与 live 的差异本身就是信息 —— catalog 说 whitelist、live 说 closed-list，通常意味着
+  // 它已从免费名单里掉了出去。
+  const cat = loadCatalog()
+  const ce = cat && Array.isArray(cat.providers) ? cat.providers.find((x) => x.name === p.name) : null
+  const cm = ce && Array.isArray(ce.models)
+    ? ce.models.find((x) => x.id === model || normId(x.id) === normId(model))
+    : null
+  return json(res, 200, {
+    ok: true,
+    provider: p.name,
+    model,
+    free: v.free,
+    layer: v.layer,
+    reason: v.reason,
+    meta_available: metaGiven,
+    catalog: cm
+      ? { why: cm.why || null, source: ce.why_source || null, at: cat.updated_at || null, rec: !!cm.rec }
+      : null,
+    whitelist: wl
+      ? {
+        source: wl.source || null,
+        openFree: !!wl.openFree,
+        hybrid: !!wl.hybrid,
+        models: wl.models.length,
+        hit: wl.models.some((x) => sameId(x, model)),
+      }
+      : null,
+    // 判定结果与实际去向应当一致：判免费却在池外，就是 quarantine/blocked/手动停用造成的，逐一列出。
+    in_pool: providerModels(p).includes(model),
+    blocked: !!(p.blocked && p.blocked[model]),
+    quarantine: q,
+    disabled: !!(p.disabledModels && p.disabledModels[model]),
+  })
+}
+
+// adminAliases —— /api/aliases
+async function adminAliases(req, res, url, bodyStr, m) {
+  if (req.method === 'GET') return json(res, 200, { ok: true, aliases: CFG.aliases || {} })
+  if (req.method === 'POST') {
+    let body
+    try { body = JSON.parse(bodyStr || '{}') } catch { return json(res, 400, { error: 'invalid json' }) }
+    const name = String(body.name || '').trim()
+    const target = String(body.target == null ? '' : body.target).trim()
+    CFG.aliases = CFG.aliases || {}
+    if (!target) {
+      if (!CFG.aliases[name]) return json(res, 404, { error: `别名 ${name} 不存在` })
+      delete CFG.aliases[name]
+      saveConfig()
+      return json(res, 200, { ok: true, removed: name, aliases: CFG.aliases })
+    }
+    const bad = aliasProblem(name, target)
+    if (bad) return json(res, 400, { error: bad })
+    // 只解析一层是硬约束: 目标本身若是别名, a→b→a 就永远转不出来(见 resolveAlias)。
+    if (CFG.aliases[target]) return json(res, 400, { error: `目标 ${target} 本身是一个别名; 别名不能指向别名(只解析一层)` })
+    CFG.aliases[name] = target
+    saveConfig()
+    return json(res, 200, { ok: true, aliases: CFG.aliases })
+  }
+}
+
+// adminGroups —— /api/groups
+async function adminGroups(req, res, url, bodyStr, m) {
+  if (req.method === 'GET') return json(res, 200, { ok: true, groups: CFG.groups || {} })
+  if (req.method === 'POST') {
+    let body
+    try { body = JSON.parse(bodyStr || '{}') } catch { return json(res, 400, { error: 'invalid json' }) }
+    const name = String(body.name || '').trim()
+    const members = Array.isArray(body.members) ? body.members.map((m) => String(m).trim()).filter(Boolean) : []
+    CFG.groups = CFG.groups || {}
+    if (!members.length) {
+      if (!CFG.groups[name]) return json(res, 404, { error: `路由组 ${name} 不存在` })
+      delete CFG.groups[name]
+      saveConfig()
+      return json(res, 200, { ok: true, removed: name, groups: CFG.groups })
+    }
+    const bad = groupProblem(name, members)
+    if (bad) return json(res, 400, { error: bad })
+    CFG.groups[name] = members
+    saveConfig()
+    return json(res, 200, { ok: true, groups: CFG.groups })
+  }
+}
+
+// adminConfigExport —— /api/config/export [POST]
+async function adminConfigExport(req, res, url, bodyStr, m) {
+  // 只导配置，不导运行时状态（2026-12-15）。原来回的是整份 CFG —— 每家约 30 个字段里七成是
+  // 运行时学出来的（冷却/拉黑/隔离/延迟 EMA/质量窗口/配额快照）。导出的用途是"搬到另一台机器"
+  // 或"备份给人看"，而运行时状态换台机器就无意义：那边的上游额度、延迟、是否计费全都不一样。
+  // 更糟的是它会把"这台机器实测拉黑了谁"当配置带到新机器上 —— 那边可能根本不是那回事。
+  return json(res, 200, {
+    ok: true,
+    exported_at: new Date().toISOString(),
+    warning: '本文件含各家 API Key 明文, 请勿同步到网盘或提交仓库',
+    note: '只含配置（接入点/模型/别名/路由组/开关）。冷却、拉黑、隔离、延迟与质量统计等运行时状态不在其中 —— 换台机器它们本来就要重新实测。',
+    config: configExportView(CFG),
+  })
+}
+
+// adminConfigImport —— /api/config/import [POST]
+async function adminConfigImport(req, res, url, bodyStr, m) {
+  let body
+  try { body = JSON.parse(bodyStr || '{}') } catch { return json(res, 400, { error: 'invalid json' }) }
+  const incoming = body && body.config ? body.config : body
+  const bad = configProblem(incoming)
+  if (bad) return json(res, 400, { error: bad })
+  // 先落一份当前配置的备份 —— 与结构迁移同一套思路: 出事能原样退回去。
+  const ts = new Date().toISOString().replace(/[:.]/g, '-')
+  const bak = CONFIG_PATH + '.import-bak.' + ts
+  try { fs.copyFileSync(CONFIG_PATH, bak) } catch (e) { return json(res, 500, { error: '备份当前配置失败, 已放弃导入: ' + ((e && e.message) || e) }) }
+  // ⚠ 这里以前是 `for (const k of KEEP) CFG[k] = incoming[k]` —— 整份覆盖 providers。
+  //   导出侧剔掉状态之后，那条路会把冷却/拉黑/隔离全清空（导出再导入 = 防扣费防线重置）。
+  //   改用 importMerge：供应商集合以导入文件为准，运行时状态从当前继承。
+  //   导入文件里多出来的杂键同样进不来（它可能是别的版本的产物）。
+  const before = new Set((CFG.providers || []).map((p) => cfgProvKey(p)))
+  const merged = importMerge(CFG, incoming)
+  for (const k of Object.keys(CFG)) delete CFG[k]
+  Object.assign(CFG, merged)
+  if (!CFG.aliases || typeof CFG.aliases !== 'object') CFG.aliases = {}
+  // 新增的供应商**没有走过免费校验闸门** —— 与热重载同一条红线：宁可提示人去重启，
+  // 也不要假装"已生效"（未校验的收费模型会直接进池）。这里不自动接，交由重启时的闸门处理。
+  const addedNow = CFG.providers.filter((p) => !before.has(cfgProvKey(p))).length
+  if (addedNow > 0) console.warn(`[config] 导入含 ${addedNow} 家新供应商 —— 它们要重启网关后才会走免费校验并接入`)
+  saveConfig()
+  return json(res, 200, {
+    ok: true, backup: path.basename(bak), providers: CFG.providers.length, added: addedNow,
+    note: '已生效; 运行时状态(冷却/拉黑/隔离)保留当前值; 端口/代理改动需重启',
+  })
+}
+
+// adminSnapshots —— /api/snapshots
+async function adminSnapshots(req, res, url, bodyStr, m) {
+  if (req.method === 'GET') {
+    const items = []
+    try {
+      for (const f of fs.readdirSync(__dirname)) {
+        const m = f.match(/^config\.json\.snap-(.+)$/)
+        if (!m) continue
+        const full = path.join(__dirname, f)
+        let st
+        try { st = fs.statSync(full) } catch { continue }
+        let providers = 0, at = st.mtime.toISOString()
+        try { const j = JSON.parse(fs.readFileSync(full, 'utf8')); providers = (j.providers || []).length; at = j.__snapshot_at || at } catch {}
+        items.push({ name: m[1], at, providers, bytes: st.size })
+      }
+    } catch {}
+    items.sort((a, b) => String(b.at).localeCompare(String(a.at)))
+    return json(res, 200, { ok: true, items })
+  }
+  if (req.method === 'POST') {
+    let body
+    try { body = JSON.parse(bodyStr || '{}') } catch { return json(res, 400, { error: 'invalid json' }) }
+    const action = String(body.action || 'save')
+    // 文件名即用户输入 —— 必须过滤掉路径分隔符与空白，否则 ../ 能写到目录外
+    const name = String(body.name || '').trim().replace(/[\\/:*?"<>|\s]+/g, '_').replace(/^\.+/, '').slice(0, 24)
+    if (action === 'save') {
+      if (!name) return json(res, 400, { error: '快照名不能为空' })
+      const data = JSON.parse(JSON.stringify(CFG))
+      data.__snapshot_at = new Date().toISOString()
+      try { writeJsonAtomic(path.join(__dirname, 'config.json.snap-' + name), data) } catch (e) { return json(res, 500, { error: '写快照失败: ' + ((e && e.message) || e) }) }
+      return json(res, 200, { ok: true, name, providers: (CFG.providers || []).length })
+    }
+    if (!name) return json(res, 400, { error: '缺少快照名' })
+    const full = path.join(__dirname, 'config.json.snap-' + name)
+    if (!fs.existsSync(full)) return json(res, 404, { error: '没有这个快照' })
+    if (action === 'delete') {
+      try { fs.unlinkSync(full) } catch (e) { return json(res, 500, { error: '删除失败: ' + ((e && e.message) || e) }) }
+      return json(res, 200, { ok: true, deleted: name })
+    }
+    if (action === 'restore') {
+      let snap
+      try { snap = JSON.parse(fs.readFileSync(full, 'utf8')) } catch { return json(res, 400, { error: '快照文件不是合法 JSON' }) }
+      if (!snap || typeof snap !== 'object' || !Array.isArray(snap.providers)) return json(res, 400, { error: '快照内容不像一份配置' })
+      // 回滚前先把当前配置留档 —— 回滚本身也是一次破坏性操作，必须可撤销。
+      const ts = new Date().toISOString().replace(/[:.]/g, '-')
+      const bak = CONFIG_PATH + '.pre-restore.' + ts
+      try { fs.copyFileSync(CONFIG_PATH, bak) } catch (e) { return json(res, 500, { error: '备份当前配置失败, 已放弃回滚: ' + ((e && e.message) || e) }) }
+      const merged = snapshotMerge(CFG, snap)
+      for (const k of Object.keys(CFG)) delete CFG[k]
+      Object.assign(CFG, merged)
+      if (!CFG.aliases || typeof CFG.aliases !== 'object') CFG.aliases = {}
+      saveConfig()
+      return json(res, 200, {
+        ok: true, restored: name, backup: path.basename(bak),
+        providers: (CFG.providers || []).length,
+        note: '配置已回滚; 冷却/拉黑等运行时状态保留当前值',
+      })
+    }
+    return json(res, 400, { error: '未知 action: ' + action })
+  }
+}
+
+// adminWhitelistSync —— /api/whitelist/sync [POST]
+async function adminWhitelistSync(req, res, url, bodyStr, m) {
+  // ⚠ 同步进行中时**不能**报"同步失败" —— 那会让用户以为源挂了。
+  //   网关启动时本来就会自动同步一轮（要拉 models.dev 的 4.7MB），用户在这期间点「同步白名单」
+  //   必然撞上 _wlSyncing：syncUpstreamWhitelist() 直接 return undefined -> ok=false
+  //   -> 前端弹"同步失败（网络不通或源不可用）"。实测耗时 0.008s 就返回，文案却指向网络问题。
+  if (_wlSyncing) return json(res, 200, { ok: false, busy: true, error: '同步正在进行中（首次要拉 models.dev 的 4.7MB 清单，约 1–3 分钟），稍后刷新即可' })
+  // ?force=1（或 body.force）: 跳过"源没变就沿用"的短路，强制按各源当前内容重建。
+  // 典型场景: 名单里少了几家、但各源都回 304 —— 不 force 就只能等源更新或删快照。
+  let forceBody = null
+  try { forceBody = bodyStr ? JSON.parse(bodyStr) : null } catch {}
+  const force = url.searchParams.get('force') === '1' || !!(forceBody && forceBody.force)
+  const ok = await syncUpstreamWhitelist({ force })
+  const w = loadWhitelist()
+  return json(res, 200, {
+    ok, forced: force || undefined,
+    synced: ok && w ? { fetched_at: w.fetched_at, list_date: w.list_date, sources: w.sources || null, hosts: Object.keys(w.hosts).length } : null,
+    error: ok ? undefined : '同步失败（网络不通或源不可用），已沿用本地缓存名单',
+  })
+}
+
+// adminProviderAdd —— /api/providers [POST]
+async function adminProviderAdd(req, res, url, bodyStr, m) {
+  let body
+  try { body = JSON.parse(bodyStr) } catch { return json(res, 400, { error: 'invalid json' }) }
+  const picked = Array.isArray(body.models) ? body.models.filter(Boolean) : []
+  // 手动填写的模型名单独传(见 dashboard 的 manual_model 输入框): 它们没经过 /api/fetchfree 的
+  // isFree 过滤, 是唯一需要补校验的来源。
+  const manual = Array.isArray(body.manual) ? body.manual.map((x) => String(x).trim()).filter(Boolean) : []
+  // ⚠ picked 的信任边界（2026-11-07 修）：它只是「客户端说这些是扫描来的」。
+  //   · **服务端确实拉到过**该 base_url 的免费列表时，列表内的 id 免检 —— /api/fetchfree
+  //     已经按上游元数据判过一次免费，这里再判会误伤"靠元数据判免费"的模型。
+  //   · 列表外 / 没有扫描记录：一律过免费闸门（隔离，但**不拒绝请求**）。
+  //     拒绝会破坏"脚本/测试直接指定模型"这种合法用法（batch1 SSRF、batch2 缓存两组实测撞上）。
+  //   这不是安全边界（能调管理接口的人本来就能改 config.json），是零成本的纵深防御。
+  const trusted = trustedFreeIds(body.base_url, body.api_key)
+  const pickedOk = trusted ? picked.filter((id) => trusted.has(String(id))) : []
+  const pickedRest = picked.filter((id) => !pickedOk.includes(id))
+  const models = [...picked, ...manual]
+  if (!models.length) return json(res, 400, { error: '至少选择一个模型' })
+  for (const k of ['name', 'base_url', 'api_key']) if (!body[k]) return json(res, 400, { error: `缺少字段 ${k}` })
+  try { body.base_url = normalizeBaseUrl(body.base_url) } catch (e) { return json(res, 400, { error: e.message }) }
+  if (CFG.providers.some((p) => p.name === body.name)) body.name += '-' + Date.now().toString(36)
+  const provider = {
+    id: crypto.randomUUID(),
+    name: body.name,
+    label: body.label || body.name,
+    base_url: body.base_url,
+    api_key: body.api_key,
+    model: models[0],
+    models,
+    needs_proxy: !!body.needs_proxy,
+    enabled: true,
+    ok: 0, err: 0, cooldownUntil: 0, lastError: '',
+  }
+  CFG.providers.push(provider)
+  // 免费校验闸门: 手动填写的 + 扫描记录之外的 picked 都要过（详见 gateUnverifiedModels 注释）
+  const unverified = [...gateUnverifiedModels(provider, pickedRest), ...gateUnverifiedModels(provider, manual)]
+  saveConfig()
+  // 新加的供应商立刻扫一次免费池, 目录/推荐即时更新(无需等下一次 6 小时轮询)
+  refreshCatalogSafe().catch((e) => console.error('[catalog]', e.message))
+  return json(res, 200, { ok: true, id: provider.id, unverified })
+}
+
+// adminListModels —— /api/listmodels [POST]
+async function adminListModels(req, res, url, bodyStr, m) {
+  let body
+  try { body = JSON.parse(bodyStr) } catch { return json(res, 400, { error: 'invalid json' }) }
+  let p = CFG.providers.find((x) => x.id === body.id)
+  if (!p) p = { base_url: body.base_url, api_key: body.api_key, needs_proxy: !!body.needs_proxy }
+  if (!p.base_url || !p.api_key) return json(res, 400, { error: '缺少 base_url 或 api_key' })
+  listUpstreamModels(p)
+    .then((models) => json(res, 200, { ok: true, models }))
+    .catch((e) => json(res, 200, { ok: false, error: e.message }))
+  return
+}
+
+// adminProviderDelete —— /^\/api\/providers\/([\w-]+)$/ [DELETE]
+async function adminProviderDelete(req, res, url, bodyStr, m) {
+  CFG.providers = CFG.providers.filter((p) => p.id !== m[1])
+  saveConfig()
+  return json(res, 200, { ok: true })
+}
+
+// adminProviderUpdate —— /^\/api\/providers\/([\w-]+)\/update$/ [POST]
+async function adminProviderUpdate(req, res, url, bodyStr, m) {
+  const p = CFG.providers.find((x) => x.id === m[1])
+  if (!p) return json(res, 404, { error: 'not found' })
+  let body
+  try { body = JSON.parse(bodyStr) } catch { return json(res, 400, { error: 'invalid json' }) }
+  const prevPool = new Set(p.models || [])
+  if (Array.isArray(body.models) && body.models.length) { p.models = body.models; p.model = body.models[0] }
+  else if (body.model) { p.model = body.model; p.models = [body.model] }
+  // 同一道免费校验闸门: 只校验"本次新写进来的"模型 —— 池里原有的早经目录扫描验证过,
+  // 重复校验会因拿不到元数据而把"靠元数据判免费"的模型误伤成未验证。
+  const unverified = gateUnverifiedModels(p, (p.models || []).filter((m) => !prevPool.has(m)))
+  if (Array.isArray(body.keys) && body.keys.length) {
+    p.keys = body.keys.map((k) => String(k).trim()).filter(Boolean)
+    p.api_key = p.keys[0]
+    p.keyCooldown = {}
+    // 整份替换 Key 列表 = 下标全部作废, 逐 Key 的统计与启停必须一起清掉,
+    // 否则旧的"第 2 把已停用"会莫名其妙套到新的第 2 把上
+    p.keyStats = {}; p.keyDisabled = {}
+  } else if (body.api_key) {
+    p.api_key = body.api_key; p.keys = [body.api_key]
+    p.keyCooldown = {}; p.keyStats = {}; p.keyDisabled = {}
+  }
+  p.cooldownUntil = 0; p.err = 0
+  saveConfig()
+  return json(res, 200, { ok: true, unverified })
+}
+
+// adminProviderKeys —— /^\/api\/providers\/([\w-]+)\/keys(?:\/(add|remove|toggle|reset))?$/
+async function adminProviderKeys(req, res, url, bodyStr, m) {
+  if (!authedAny(req, url)) return json(res, 401, { error: 'Key 管理需要网关 Key' })
+  // ⚠ 供应商的 id 是 UUID, name 才是 groq/gemini 这种可读标识。仪表盘用 id 寻址(精确),
+  // 但人用 curl 排查时手上只有名字 —— 这里两种都认, 否则"用名字查一下这把 Key 的状态"
+  // 会得到 404, 而用户会以为是"这家没配 Key"。
+  const p = CFG.providers.find((x) => x.id === m[1] || x.name === m[1])
+  if (!p) return json(res, 404, { error: 'not found' })
+  const action = m[2] || 'list'
+  if (action === 'list') return json(res, 200, { ok: true, keys: keyInfoList(p), activeIdx: pickKeyIdx(p, Date.now()), allDisabled: keysAllDisabled(p) })
+  if (req.method !== 'POST') return json(res, 405, { error: '该操作请用 POST' })
+  let kb
+  try { kb = JSON.parse(bodyStr || '{}') } catch { return json(res, 400, { error: 'invalid json' }) }
+  const keys = providerKeys(p)
+  const idxOk = (i) => Number.isInteger(i) && i >= 0 && i < keys.length
+  if (action === 'add') {
+    const k = String(kb.key || '').trim()
+    if (!k) return json(res, 400, { error: '请填写要添加的 Key' })
+    if (keys.includes(k)) return json(res, 400, { error: '这把 Key 已经在该供应商里了' })
+    keys.push(k)
+    p.keys = keys; p.api_key = keys[0]
+    p.cooldownUntil = 0
+    saveConfig()
+    return json(res, 200, { ok: true, keys: keyInfoList(p), added: keys.length - 1 })
+  }
+  if (action === 'remove') {
+    const i = Number(kb.idx)
+    if (!idxOk(i)) return json(res, 400, { error: 'idx 越界' })
+    // ⚠ 不允许删到 0 把: 那会留下一家"永远没有 Key"却仍占着路由池的供应商 ——
+    // 每次路由都会选中它、再白等一个往返才发现没 Key。要清空请直接删供应商。
+    if (keys.length <= 1) return json(res, 400, { error: '至少要保留一把 Key；想清空请直接删除该供应商' })
+    keys.splice(i, 1)
+    reindexKeys(p, i)          // ⚠ 必须在写入新 keys 之前重建索引(见 reindexKeys 说明)
+    p.keys = keys; p.api_key = keys[0]
+    p.cooldownUntil = 0
+    saveConfig()
+    return json(res, 200, { ok: true, keys: keyInfoList(p) })
+  }
+  if (action === 'toggle') {
+    const i = Number(kb.idx)
+    if (!idxOk(i)) return json(res, 400, { error: 'idx 越界' })
+    p.keyDisabled = p.keyDisabled || {}
+    const toEnable = kb.enabled !== undefined ? !!kb.enabled : !!p.keyDisabled[i]
+    if (toEnable) delete p.keyDisabled[i]; else p.keyDisabled[i] = true
+    // 同样不许把最后一把可用 Key 也停掉 —— 那等于把这家静默变成死供应商, 却还在池子里被选中
+    if (keysAllDisabled(p)) {
+      delete p.keyDisabled[i]
+      return json(res, 400, { error: '至少要保留一把启用中的 Key' })
+    }
+    saveConfig()
+    return json(res, 200, { ok: true, keys: keyInfoList(p) })
+  }
+  if (action === 'reset') {
+    const i = Number(kb.idx)
+    p.keyCooldown = p.keyCooldown || {}
+    if (idxOk(i)) delete p.keyCooldown[i]
+    else if (kb.idx === undefined || kb.idx === null) p.keyCooldown = {}   // 不带 idx = 全部解除
+    else return json(res, 400, { error: 'idx 越界' })
+    p.cooldownUntil = 0
+    saveConfig()
+    return json(res, 200, { ok: true, keys: keyInfoList(p) })
+  }
+  return json(res, 400, { error: '未知操作' })
+}
+
+// adminFetchFree —— /api/fetchfree [POST]
+async function adminFetchFree(req, res, url, bodyStr, m) {
+  let body
+  try { body = JSON.parse(bodyStr) } catch { return json(res, 400, { error: 'invalid json' }) }
+  const p = { base_url: body.base_url, api_key: body.api_key, needs_proxy: !!body.needs_proxy }
+  if (!p.base_url || !p.api_key) return json(res, 400, { error: '缺少 base_url 或 api_key' })
+  const pname = (body.name || '').toLowerCase()
+  // 兜底: 上游列表接口没返回 / 拉取失败时, 改用每日同步的免费白名单直接展示,
+  // 免得用户对着"未识别出免费模型"手动猜模型 ID(典型: Cloudflare search 接口无权限或返回空)。
+  // 统一条目构造。两个新标记都是"免费之外"的信息, 用户勾选前应该看到:
+  //   log    = 上游会记录 prompt 用于改进服务(Empero/Kilo-auto/NVIDIA 免费端点都有这条), 敏感数据别用
+  //   router = 路由型模型, 名字不对应固定模型, 由厂商内部转发
+  const mkItem = (id, meta) => ({
+    id, rec: isRecommended(pname, id), promo: promoOf(pname, id), type: '文字对话',
+    log: !!(meta && meta.mayTrainOnYourPrompts),
+    router: isRouterModel({ id, meta }),
+  })
+  const wlFallback = () => {
+    const wl = whitelistFor(p)
+    if (!wl || !Array.isArray(wl.models) || !wl.models.length) return []
+    return wl.models
+      .filter((id) => modelRouteType(id, null).chat && !DENY_FREE.some((re) => re.test(String(id))))
+      .map((id) => mkItem(id, null))
+  }
+  listUpstreamModels(p)
+    .then((list) => {
+      const excluded = list.map((x) => ({ id: x.id, type: modelRouteType(x.id, x.meta) }))
+        .filter((x) => !x.type.chat)
+        .map((x) => ({ id: x.id, kind: x.type.kind }))
+      let free = list.filter((x) => isFree(pname, x.id, x.meta, p)).map((x) => mkItem(x.id, x.meta))
+      let note = excluded.length ? `已自动排除 ${excluded.length} 个非文字对话模型（不会接入 auto）` : ''
+      if (!free.length) {
+        free = wlFallback()
+        if (free.length) note = `${note ? note + '；' : ''}上游列表接口没有识别出免费模型，已按每日同步的免费名单显示 ${free.length} 个`
+      }
+      // 记下「这台机器刚刚真的拉到过这些免费 id」—— /api/providers 只信这份证据，
+      // 不信客户端声称的 picked（防扣费最后一道口子，见 gateUnverifiedModels 注释）。
+      // ⚠ 空列表不算证据：否则"上游没识别出免费模型"之后，所有直接指定的模型都会被隔离。
+      if (free.length) rememberFreeScan(p, free.map((x) => x.id))
+      json(res, 200, { ok: true, total: list.length, models: free, excluded, note, all: list.map((x) => x.id) })
+    })
+    .catch((e) => {
+      const models = wlFallback()
+      if (models.length && !/ACCOUNT_ID/.test(e.message)) {
+        rememberFreeScan(p, models.map((x) => x.id))
+        json(res, 200, { ok: true, total: 0, models, note: `拉取失败（${e.message.slice(0, 80)}），已按每日同步的免费名单显示 ${models.length} 个` })
+      } else {
+        json(res, 200, { ok: false, error: e.message })
+      }
+    })
+  return
+}
+
+// adminPromo —— /api/promo
+async function adminPromo(req, res, url, bodyStr, m) {
+  if (url.searchParams.get('refresh') === '1') {
+    watchPromoPages().catch((e) => console.warn('[promo]', e.message))
+    return json(res, 200, { ok: true, refreshing: true, promo: promoStatusPayload() })
+  }
+  return json(res, 200, { ok: true, promo: promoStatusPayload() })
+}
+
+// adminCatalog —— /api/catalog
+async function adminCatalog(req, res, url, bodyStr, m) {
+  if (url.searchParams.get('refresh') === '1') {
+    // 手动刷新 = 用户明确要"最新的"，所以走**完整链路**: 先同步源, 再扫上游。
+    // 顺序不能反: 白名单是目录扫描的判定依据(判"这个模型免不免费"), 先扫后同步等于
+    // 用旧口径判一遍, 然后立刻还要再判一遍。
+    // ⚠ 白名单没变时同步会走 304 短路、**不会**自己触发扫描, 所以这里必须显式再调一次 ——
+    //   用户点"刷新"要的是"重新看一遍上游", 而不是"确认源没变"。
+    //   (若同步内部已因"源有变化"触发过扫描, refreshCatalogSafe 的 catalogRefreshing 旗标
+    //    会让这一次直接返回, 不会扫两遍。)
+    ;(async () => {
+      try { await syncUpstreamWhitelist() } catch (e) { console.warn('[whitelist] 手动刷新同步失败:', (e && e.message) || e) }
+      refreshCatalogSafe().catch((e) => console.error('[catalog]', e.message))
+    })()
+    return json(res, 200, { ok: true, refreshing: true, catalog: loadCatalog() })
+  }
+  return json(res, 200, { ok: true, catalog: loadCatalog() || (catalogRefreshing ? { refreshing: true } : null) })
+}
+
+// adminModelToggle —— /^\/api\/providers\/([\w-]+)\/modeltoggle$/ [POST]
+async function adminModelToggle(req, res, url, bodyStr, m) {
+  const p = CFG.providers.find((x) => x.id === m[1])
+  if (!p) return json(res, 404, { error: 'not found' })
+  let body
+  try { body = JSON.parse(bodyStr) } catch { return json(res, 400, { error: 'invalid json' }) }
+  if (!body.model) return json(res, 400, { error: '缺少 model' })
+  p.disabledModels = p.disabledModels || {}
+  if (body.enabled === false) p.disabledModels[body.model] = { at: new Date().toISOString() }
+  else delete p.disabledModels[body.model]
+  // 默认模型若被停用, 换成第一个启用的
+  if (p.disabledModels[p.model]) {
+    const first = providerModels(p)[0]
+    if (first) p.model = first
+  }
+  saveConfig()
+  return json(res, 200, { ok: true, enabled: body.enabled !== false })
+}
+
+// adminUnblock —— /^\/api\/providers\/([\w-]+)\/unblock$/ [POST]
+async function adminUnblock(req, res, url, bodyStr, m) {
+  const p = CFG.providers.find((x) => x.id === m[1])
+  if (!p) return json(res, 404, { error: 'not found' })
+  let body
+  try { body = JSON.parse(bodyStr) } catch { return json(res, 400, { error: 'invalid json' }) }
+  // 同时解除"永久拉黑"(blocked) 与 "自动隔离"(quarantine)
+  // ⚠ 光删标记不够, 必须把模型**显式放回 p.models** —— 否则这个按钮等于没反应:
+  //   refreshCatalog 的 pool_sync 只把"当前判定免费"的模型写进 p.models
+  //   (`free = r.models.filter(id => !isBlocked(p,id) && !p.quarantine[id])`),
+  //   被隔离/拉黑的模型在那一轮就已经被从池里剔掉了。于是用户点「解除」, 标记没了、
+  //   仪表盘还弹"已放回可用池", 可模型根本不在池里 —— 路由永远选不到它。
+  //   手动解除本身就是"用户确信它免费"的显式人工确认, 放回池是它的语义。
+  if (body.model) {
+    if (p.blocked) delete p.blocked[body.model]
+    if (p.quarantine) delete p.quarantine[body.model]
+    if (body.model && !providerModels(p).includes(body.model)) {
+      p.models = Array.isArray(p.models) ? p.models : []
+      if (!p.models.includes(body.model)) p.models.push(body.model)
+      if (!p.model) p.model = p.models[0]
+    }
+  } else {
+    // 全部解除: 把 blocked/quarantine 里记着的模型名一并放回, 不然"全部解除"只清了标记
+    const back = [...Object.keys(p.blocked || {}), ...Object.keys(p.quarantine || {})]
+    p.blocked = {}
+    p.quarantine = {}
+    p.models = Array.isArray(p.models) ? p.models : []
+    for (const m of back) if (m && !p.models.includes(m)) p.models.push(m)
+    if (!p.model && p.models.length) p.model = p.models[0]
+  }
+  saveConfig()
+  return json(res, 200, { ok: true })
+}
+
+// adminProviderCheck —— /^\/api\/providers\/([\w-]+)\/check$/ [POST]
+async function adminProviderCheck(req, res, url, bodyStr, m) {
+  const p = CFG.providers.find((x) => x.id === m[1])
+  if (!p) return json(res, 404, { error: 'not found' })
+  const models = (p.models && p.models.length) ? p.models : [p.model]
+  const keys = providerKeys(p)
+  const results = await mapLimit(models, 2, async (m) => {
+    const ki = pickKeyIdx(p, Date.now())
+    const key = ki >= 0 ? keys[ki] : (keys[0] || p.api_key)
+    try {
+      const up = await forward(p, { model: m, max_tokens: 4, messages: [{ role: 'user', content: 'ping' }] }, 30000, key)
+      const text = await readBody(up)
+      if (up.statusCode >= 400) {
+        markFail(p, up.statusCode, m, 0, ki, text)
+        const kind = classifyUpstreamError(up.statusCode, text)
+        return { model: m, ok: false, status: up.statusCode, kind, blocked: kind === 'billing' || kind === 'retired', detail: text.slice(0, 160) }
+      }
+      markOk(p, m, ki)
+      return { model: m, ok: true, status: up.statusCode }
+    } catch (e) {
+      markFail(p, 0, m, 0, ki)
+      return { model: m, ok: false, status: 0, error: e.message }
+    }
+  })
+  saveConfig()
+  return json(res, 200, { ok: true, results })
+}
+
+// adminProviderToggleTest —— /^\/api\/providers\/([\w-]+)\/(toggle|test)$/
+async function adminProviderToggleTest(req, res, url, bodyStr, m) {
+  const p = CFG.providers.find((x) => x.id === m[1])
+  if (!p) return json(res, 404, { error: 'not found' })
+  // 注意: 全项目判定"是否启用"用的是 `enabled !== false`(undefined 也算启用),
+  // 所以这里必须用同一口径取反 —— 若写成 `p.enabled === false`, 对 enabled 为 undefined 的
+  // 供应商首次点击会把它置为 false(停用), 与用户预期正好相反。
+  if (m[2] === 'toggle') {
+    p.enabled = (p.enabled !== false) ? false : true
+    if (p.enabled) {
+      // ⚠ 启用不是"翻个标志位"那么简单(2026-09-21 用户实测踩到): 原先只 saveConfig 就返回,
+      //   于是重新启用 = 模型立刻回到 auto 路由池, 却**没有任何校验** —— 首次体检最晚 6 小时后
+      //   才轮到它。这中间如果厂商早就换了模型/砍了免费档, 网关会拿一个死模型去撞每条请求。
+      //   实测样本: empero 被停用期间官方把 glm-5.3-flash 换成了 Qwen/Qwen3.8-27B-FP8,
+      //   重新启用后卡片上还挂着 4 天前的旧报错, 模型却已经进了池。
+      // 两件事必须一起做:
+      //   ① 清掉停用期间残留的陈旧状态(旧报错/旧冷却/旧账号标记) —— 它们描述的是"上一段人生",
+      //      继续显示就是谎报(用户原话:"上游故障为什么模型还勾选在里面")。
+      //   ② 立刻扫一轮(含全池体检) —— 做到"启用即体检", 不留零校验窗口。
+      p.lastError = ''
+      p.modelCooldown = {}
+      p.cooldownUntil = 0
+      p.keyCooldown = {}
+      clearAccountIssue(p)
+      saveConfig()
+      refreshCatalogSafe().catch((e) => console.error('[catalog]', e.message))
+    } else {
+      saveConfig()
+    }
+    return json(res, 200, { ok: true, enabled: p.enabled })
+  }
+  // test: 直接向该供应商发一条最小请求
+  forward(p, { model: p.model, max_tokens: 8, messages: [{ role: 'user', content: 'hi' }] }, 45000, providerKeys(p)[0])
+    .then(async (up) => {
+      const text = await readBody(up)
+      if (up.statusCode >= 400) { markFail(p, up.statusCode, p.model, 0, 0, text); json(res, 200, { ok: false, status: up.statusCode, blocked: up.statusCode === 402 || BILLING_RE.test(text), detail: text.slice(0, 300) }) }
+      else { markOk(p, p.model, 0); json(res, 200, { ok: true, status: up.statusCode, detail: text.slice(0, 300) }) }
+    })
+    .catch((e) => { markFail(p, 0, p.model, 0, 0); json(res, 200, { ok: false, error: e.message }) })
+  return
+}
+
 
 // ---------------- 入站并发闸门 ----------------
 // 为什么需要: 免费池的配额是"每分钟/每天多少次", 而 agent 客户端(WorkBuddy / Cursor /
@@ -7721,8 +7880,16 @@ const server = http.createServer(async (req, res) => {
       // ⚠ 只追加 issues, 不改 ok/alive 语义 —— 浅检仍然只回答"进程在不在监听"。
       const w = loadWhitelist()
       const issues = []
-      if (CFG.proxy && _proxyAlive.at && _proxyAlive.key === String(CFG.proxy) && _proxyAlive.ok === false) {
-        issues.push(`代理 ${CFG.proxy} 上次探活连不上，需要代理的厂商会全部失败（观测值，非实时；?deep=1 可现场复验）`)
+      // ⚠ 2026-12-08 修：这里以前只看 key 匹配、**不看观测有多旧**。`_proxyAlive` 只在
+      //   /api/state（仪表盘轮询）时才刷新，仪表盘一关缓存就冻结 —— 于是代理早恢复了，
+      //   浅检还在永久报"连不上"。实测：`?deep=1` 显示 ok/2ms、9 家上游全通，浅检仍报错。
+      //   这正是本文件反复踩的「状态是编的不是观察到的」：拿一个可能几小时前的结论当现状。
+      //   修法：观测超过 PROXY_OBS_TTL_MS 就不再下结论（宁可不报，也不报假的）；
+      //   新鲜时报出来并带上"X 分钟前"，让人自己能判断该不该信。
+      //   仍然**零网络 I/O** —— 只是多比了一个时间戳。
+      const proxyObsAge = _proxyAlive.at ? Date.now() - _proxyAlive.at : Infinity
+      if (CFG.proxy && proxyObsAge < PROXY_OBS_TTL_MS && _proxyAlive.key === String(CFG.proxy) && _proxyAlive.ok === false) {
+        issues.push(`代理 ${CFG.proxy} 上次探活连不上，需要代理的厂商会全部失败（${Math.max(1, Math.round(proxyObsAge / 60000))} 分钟前观测；?deep=1 可现场复验）`)
       }
       if (w && (w.degradedSources || []).length) issues.push(`白名单数据源降级: ${w.degradedSources.join('、')}`)
       if (w && (w.droppedHosts || []).length) issues.push(`本轮白名单较上轮少 ${w.droppedHosts.length} 家`)

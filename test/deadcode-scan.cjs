@@ -22,10 +22,19 @@ function scan(file, label, extraRefs = '') {
     return (src.match(r) || []).length + (extraRefs.match(r) || []).length
   }
   const unused = decl.filter((n) => count(n) <= 1)
+  // ⚠ 重复顶层声明（2026-12-15 加）：`count(n) <= 1` 抓不到这一类 —— 一个声明了两次的函数
+  // 引用数是 2，看起来"被用着"，实际是后者静默覆盖前者。实测 dashboard.html 的 `loadPromo`
+  // 就是这样：两个函数体逐字节相同，行为无害，但它是死代码，而且任何一次改前者的尝试都不会生效
+  // （改了被覆盖的那个 = 白改，正是本项目最怕的"改了没生效"那一族）。
+  // 只统计**顶层**（正则锚在行首），函数体内的同名局部变量不算。
+  const seen = new Map()
+  for (const n of decl) seen.set(n, (seen.get(n) || 0) + 1)
+  const dup = [...seen].filter(([, c]) => c > 1).map(([n, c]) => `${n} (x${c})`)
   console.log(`\n== ${label} ==`)
-  console.log(`顶层声明 ${decl.length} 个；零引用 ${unused.length} 个`)
-  if (unused.length) console.log('  ' + unused.join(', '))
-  return unused
+  console.log(`顶层声明 ${decl.length} 个；零引用 ${unused.length} 个；重复声明 ${dup.length} 个`)
+  if (unused.length) console.log('  零引用: ' + unused.join(', '))
+  if (dup.length) console.log('  重复声明: ' + dup.join(', '))
+  return { unused, dup }
 }
 
 const a = scan(path.join(ROOT, 'server.mjs'), 'server.mjs')
@@ -47,4 +56,4 @@ console.log(`类 ${cssSet.length} 个；HTML 与 JS 里都没出现 ${unusedCss.
 if (unusedCss.length) console.log('  ' + unusedCss.join(', '))
 
 try { fs.unlinkSync(path.join(__dirname, '_dashjs.js')) } catch {}
-process.exit(a.length + b.length > 0 ? 1 : 0)
+process.exit(a.unused.length + b.unused.length + a.dup.length + b.dup.length > 0 ? 1 : 0)

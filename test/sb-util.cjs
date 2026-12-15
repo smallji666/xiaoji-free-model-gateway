@@ -128,6 +128,9 @@ function stableConfigView(configPath) {
 //   万一将来某个沙箱目录不叫 sb-* 时还能被清到。
 const CLEAN_DIRS = ['sb-main', 'sb-gate', 'sb-corrupt', 'sb-conflict', 'sb-feat',
   'sb2-main', 'sb3-main', 'sb4-a', 'sb4-b',
+  // 2026-12-08 补: batch4 的 [4.6] 代理观测沙箱。动态扫描只认 `sb-*`，`sb4-*` 不在其列 ——
+  //   不显式登记就会永远躺着（本次清理时正是它没被 --clean 清掉才发现的）。
+  'sb4-c',
   // 2026-10-06 补: 本轮新增的沙箱一个都没在这份清单里 —— 照旧例(漏 sb-feat 那次)一次补齐。
   //   sb-probe/sb-with/sb-nosrc 是"删源前后对照"用的, sb-ui/sb-final 是量版面用的,
   //   sb-stale 是 stale-source-check.cjs 的离线端到端沙箱。

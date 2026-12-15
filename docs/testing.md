@@ -68,6 +68,7 @@ CI 跑 5 个 job：`ubuntu` × node 18/20/22、`windows` × node 22、`macos` ×
 - **断言"上游收到了什么"时，不能只信一个全局变量。** 网关启动后的池体检 / 入池探活会用 `ping` 打同一个假上游，目录刷新窗口里显式点名的模型还会短暂拿不到路由 —— 两者都会让 `lastBody` 变成"上一条探活"而不是"被测请求"。`protocol-test` 的 `postSettled()` 是标准写法：每轮先清空 `lastBody`，直到 200 **且**上游确实收到多轮消息才断言。
 - **开发脚本的版本闸门不要挡在 `--list` 前面。** `make-dist.cjs` 需要 Node ≥ 20.15（`zlib.crc32`），但 `--list` 只算清单不压包；闸门放在前面会让 Node 18 上连"看看会进包哪些文件"都 exit 1，而 `startup-files-check` 正靠它守便携包白名单。
 - **判"是不是偶发红"要看它出现在哪个形态下。** 同一份代码，`node test/run-all.cjs > out.txt`（stdout 是文件，Node 同步写）全绿，而 `| tee`（stdout 是管道，Node 异步写）就红 —— 时序敏感的套件会被这个差别放大。复现偶发红时，让 CI 的写法与本地一致，否则永远复现不出来。
+- **需要"时间流逝"才能观察的行为，用环境变量把时限压短，不要真等。** 例：浅检只在代理观测**足够新**时才报警（默认 5 分钟），`batch4` 的 [4.6] 用 `XIAOJI_PROXY_OBS_TTL_MS=800` 把 TTL 压到 800ms，等 1.3 秒就能验证"过期不报"。生产不设这个变量，走默认值。**不要**为了测这个去改生产常量或缩短默认 TTL —— 那会把真实的误报窗口也一起缩小。
 
 ## 本机组（需 8787 + Edge）
 
@@ -109,7 +110,7 @@ CI 跑 5 个 job：`ubuntu` × node 18/20/22、`windows` × node 22、`macos` ×
 > `8788/8790` protocol · `8791/8792` gate · `8793/8794` batch1 与 batch4(A) · `8795/8796` batch2 与 batch4(B) ·
 > `8797/8798` batch3 · `8800/8803` free-eval · `8801/8802` features · `8804` route-invariant ·
 > `8810/8811+8812` hedge · `8813` stale-source · `8814` why · `8815` probe · `8816` sb-build ·
-> `8817/8818` quota-reload · `8819/8820` ctx-compact · `8823/8824` coalesce-retry · `8825/8826` fail-scope · `8827/8828` fail-path（+8829/8830 死端口）· `8831/8832` key-rotate · `8833` wl-freshness · `9300+` 随机 shotseg。
+> `8817/8818` quota-reload · `8819/8820` ctx-compact · `8823/8824` coalesce-retry · `8825/8826` fail-scope · `8827/8828` fail-path（+8829/8830 死端口）· `8831/8832` key-rotate · `8833` wl-freshness · `8834/8835` batch4(C) · `9300+` 随机 shotseg。
 > `setup-client-check` / `startup-files-check` **不占端口**：纯文件级断言，前者用 `os.tmpdir()` 造临时 HOME 并逐文件清理。
 > `autostart-check` 的 [11] 会在 `os.tmpdir()` 沙箱里**真跑一次守护循环**，用的是 `listen(0)` 拿的随机空闲端口 —— 不占上面的固定端口表，也不可能与别的套件撞车；跑完逐文件清理。
 > 三者都不产生 `test/sb-*` 目录，因此 `CLEAN_DIRS` 与 `VOLATILE_KEYS` 都不需要为它们登记（已核对，不是漏了）。

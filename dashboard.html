@@ -2326,16 +2326,15 @@ async function syncWhitelist(){
   } else toast('同步失败', r && r.error || '网络不通，已沿用本地缓存名单', 'err', 6000)
 }
 // ── 限时活动巡检: 抓厂商官方公告页, 自动判定"限时免费"活动是否还在 ──
-// 白名单源覆盖不到活动型免费(B.AI 0 Credits 等), 所以单独盯公告页; 活动一结束立即移出免费池
-async function loadPromo(){
-  try { const r = await api('/api/promo'); if (r && r.promo) renderPromo(r.promo) } catch {}
-}
-// ── 限时活动巡检的**告警出口** ──
+// 白名单源覆盖不到活动型免费(B.AI 0 Credits 等), 所以单独盯公告页; 活动一结束立即移出免费池。
 // 巡检本身照常每 6 小时自动跑（启动 10s 后首跑），结论（活动开始 / 结束 / 移出池）直接写进
 // free_catalog 的变动记录，在「免费池变动」里就能看到 —— 所以不再单开一个展示模块
 // （用户问过"结果也会在免费池变动里展示，真的有必要多这个显示模块吗"，答案是不必要）。
 // 这里只保留**需要人介入**的那一类：巡检自身失效（公告页抓不到 / 页面改版导致一个模型都匹配不上）。
 // 这类异常最阴险 —— HTTP 200 但结论永远不再更新，不提示就等于防线静默失效。
+// ⚠ 2026-12-15：这段原本有**两个同名 loadPromo**（函数体逐字节相同），后者静默覆盖前者。
+//   行为上无害，但它是死代码，而且 `deadcode-scan` 查不出来 —— 那个扫描只数"零引用"，
+//   不比"同名重复定义"。同一次改动里已给扫描加上重复顶层声明检查。
 async function loadPromo(){
   try { const r = await api('/api/promo'); if (r && r.promo) renderPromo(r.promo) } catch {}
 }

@@ -156,6 +156,16 @@ const CASES = [
     provider: 'custom', model: 'some-model-x',
     meta: { id: 'some-model-x', output: ['audio'] }, expect: { free: false, layer: 'not-chat' },
   },
+  {
+    // 2026-12-08 加：Gemini Live API（实时双向语音/视频）不是 /chat/completions 端点。
+    // 实测 gemini/models/gemini-3.1-flash-live-preview 8 次调用**全是 400**（不是 429/5xx，
+    // 说明请求形状本身不被接受）。放进池子只会白等一个往返。
+    // 反断言：把 MODEL_KIND_RULES 里那条 `live` 规则删掉，这条会立刻变红。
+    id: 'live-api-not-chat',
+    story: 'Gemini Live 系列是实时会话端点，不走 /chat/completions（实测 8/8 全 400）',
+    provider: 'gemini', model: 'gemini-3.1-flash-live-preview',
+    meta: null, expect: { free: false, layer: 'not-chat' },
+  },
 
   // ═══ D. 优先级边界 ═══
   {

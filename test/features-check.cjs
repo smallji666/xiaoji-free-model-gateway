@@ -104,6 +104,10 @@ function makeSandbox() {
       base_url: `http://127.0.0.1:${UP_PORT}/v1`, keys: ['sk-feat-000'], api_key: 'sk-feat-000',
       model: MODEL, models: [MODEL], needs_proxy: false, enabled: true, ok: 3, err: 0,
       cooldownUntil: 0, lastSweepAt: new Date(Date.now() + 3600e3).toISOString(), disabledModels: {},
+      // 运行时状态探针（2026-12-15）：隔离一个**池里不存在**的模型 id —— 这样它不会改变
+      // providerModels() 的结果，也就不影响 [7]/[8] 的候选数断言；它只用来验一件事：
+      // 「导出再导入」不得把防扣费状态清空（见 [6] 的对称性断言）。
+      quarantine: { 'ghost-model-not-in-pool': { at: new Date().toISOString(), reason: '测试探针' } },
     }],
   }, null, 2))
   return dir
@@ -244,12 +248,34 @@ function makeSandbox() {
     const ex = await post('/api/config/export', {})
     chk('导出成功', ex.status === 200 && ex.body.ok === true, JSON.stringify(ex.body).slice(0, 120))
     chk('导出内容含**明文** Key(掩码等于没导出)', ex.body.config.providers[0].api_key === 'sk-feat-000', JSON.stringify(ex.body.config.providers[0].api_key))
+    // ── 导出只给配置，运行时状态一个不带（2026-12-15）──
+    // 状态换台机器就无意义（那边的额度/延迟/是否计费全都不一样），带过去反而会把
+    // "这台机器实测拉黑了谁"当配置写到新机器上。
+    const exP = ex.body.config.providers[0]
+    chk('导出不含 quarantine(运行时隔离状态)', exP.quarantine === undefined, JSON.stringify(exP.quarantine))
+    chk('导出不含 blocked(实测拉黑)', exP.blocked === undefined, JSON.stringify(exP.blocked))
+    chk('导出不含 cooldownUntil / lastSweepAt(冷却与巡检时间)', exP.cooldownUntil === undefined && exP.lastSweepAt === undefined, JSON.stringify({ c: exP.cooldownUntil, s: exP.lastSweepAt }))
+    chk('导出不含统计字段 ok/err/latency', exP.ok === undefined && exP.err === undefined && exP.latency === undefined, JSON.stringify({ ok: exP.ok, err: exP.err, lat: exP.latency }))
+    chk('导出保留用户决策字段 disabledModels/keyDisabled/id', 'disabledModels' in exP && 'keyDisabled' in exP && exP.id === 'ffff1111-2222-3333-4444-555555555555', JSON.stringify(Object.keys(exP)))
+    chk('导出保留 models(要靠它知道这家有哪些模型)', Array.isArray(exP.models) && exP.models[0] === MODEL, JSON.stringify(exP.models))
     const bad = await post('/api/config/import', { config: { providers: 'not-an-array' } })
     chk('坏配置 -> 400 且给出人话原因', bad.status === 400 && /providers/.test(bad.body.error || ''), JSON.stringify(bad.body))
     const st = await j('/api/state')
     chk('坏导入之后供应商数没变(什么都没写)', (st.body.providers || []).length === 1, String((st.body.providers || []).length))
     const good = await post('/api/config/import', { config: ex.body.config })
     chk('原样回灌 -> 200 且 providers 数不变', good.status === 200 && good.body.providers === 1, JSON.stringify(good.body))
+    // ⚠ 这一条是本次改动的核心风险：导出剔了状态，导入如果还整份覆盖 providers，
+    //   「导出再导入」就会把防扣费防线重置回出厂状态（与热重载/快照回滚同一条红线）。
+    //   导入是"先回 200、300ms 后再落盘"（saveConfig 防抖），所以要等一下再读文件。
+    await sleep(700)
+    const afterCfg = JSON.parse(fs.readFileSync(path.join(dir, 'config.json'), 'utf8'))
+    const afterP = afterCfg.providers[0]
+    chk('导出再导入后 quarantine 仍在(防扣费状态不被重置)', !!(afterP.quarantine && afterP.quarantine['ghost-model-not-in-pool']), JSON.stringify(afterP.quarantine))
+    // 判「没被清零」而不是「等于 3」：这个套件前面已经打过真实请求，ok 会往上累加。
+    // 写死绝对值等于把"请求成功了几次"也绑进了断言 —— 那不是这条要守的东西。
+    chk('导出再导入后统计字段没被清零(ok 仍 >= 3)', afterP.ok >= 3, String(afterP.ok))
+    chk('导出再导入后供应商 id 没丢(否则下次认不出这家)', afterP.id === 'ffff1111-2222-3333-4444-555555555555', String(afterP.id))
+    chk('导入响应如实报告"无新增供应商"', good.body.added === 0, JSON.stringify(good.body.added))
 
     // ── 7. tools 实测学习（放最后: 它会让这个模型在带 tools 的请求里被剔除）──
     console.log('\n[7] tools 实测学习')

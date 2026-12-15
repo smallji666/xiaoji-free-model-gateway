@@ -1,49 +1,28 @@
 {
-  "fetched_at": "2026-12-01T16:51:20.591Z",
+  "fetched_at": "2026-12-15T15:46:01.307Z",
   "list_date": "",
   "sources": {
     "openrouter": "实时",
-    "modelsdev": "实时",
-    "freellm": "未知"
+    "freellm": "未知",
+    "modelsdev": "缓存(2h 前)"
   },
   "hosts": {
     "openrouter.ai": {
       "source": "OpenRouter",
       "models": [
-        "baidu/ernie-5.5-flash-preview:free",
         "google/gemma-4-26b-a4b-it:free",
         "google/gemma-4-31b-it:free",
         "liquid/lfm-3-1.7b:free",
+        "meta/muse-ember-1.1:free",
         "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
         "nvidia/nemotron-3-ultra-550b-a55b:free",
         "nvidia/nemotron-3.5-lightning:free",
         "nvidia/nemotron-3.5-super-vl:free",
-        "particle-ai/particle-1:free",
-        "recursive/flint-v1.0:free",
-        "scaledown/toolcall:free"
-      ],
-      "openFree": false,
-      "hybrid": false
-    },
-    "open.bigmodel.cn": {
-      "source": "Zhipu AI",
-      "models": [
-        "glm-4.5-flash",
-        "glm-4.6",
-        "glm-4.6v-flash",
-        "glm-4.7",
-        "glm-4.7-flash"
-      ],
-      "openFree": false,
-      "hybrid": false
-    },
-    "apihub.agnes-ai.com": {
-      "source": "Agnes AI",
-      "models": [
-        "agnes-2.0-flash",
-        "agnes-2.5-flash",
-        "agnes-3.0-flash",
-        "agnes-video-2.5-flash"
+        "recursive/flint-v1.1:free",
+        "scaledown/toolcall:free",
+        "z-ai/glm-5.3:free",
+        "~recursive/flint-latest:free",
+        "~z-ai/glm-latest:free"
       ],
       "openFree": false,
       "hybrid": false
@@ -116,6 +95,14 @@
       "openFree": true,
       "hybrid": false
     },
+    "apihub.agnes-ai.com": {
+      "source": "Agnes AI",
+      "models": [
+        "agnes-video-2.5-flash"
+      ],
+      "openFree": false,
+      "hybrid": false
+    },
     "api.aionlabs.ai": {
       "source": "Aion Labs",
       "models": [
@@ -132,6 +119,15 @@
         "deepseek-ai-deepseek-v4-flash-0731",
         "minimaxai-minimax-m2-7",
         "zai-org-glm-5-3-flash"
+      ],
+      "openFree": false,
+      "hybrid": false
+    },
+    "open.bigmodel.cn": {
+      "source": "Z AI (Zhipu AI)",
+      "models": [
+        "glm-4.6",
+        "glm-4.7"
       ],
       "openFree": false,
       "hybrid": false
@@ -269,39 +265,57 @@
     }
   },
   "candidates": {
-    "api.infomaniak.com": {
-      "source": "Infomaniak",
+    "api.tokenrouter.com": {
+      "source": "TokenRouter",
       "models": [
-        "mini_lm_l12_v2"
+        "z-ai/glm-5.3-free"
       ],
       "openFree": false,
       "hybrid": false,
       "provisional": true
     },
-    "ark.cn-beijing.volces.com": {
-      "source": "Volcengine Ark Coding Plan",
+    "model.inferx.net": {
+      "source": "InferX",
       "models": [
+        "Agents-A1",
+        "Devstral-2-123B-Instruct-2512-int4-AutoRound",
+        "Ornith-1.0-35B-FP8",
+        "Qwen3-Coder-Next-FP8",
+        "Qwen3-Coder-Next-FP8-no-thinking",
+        "Qwen3.6-27B-FP8",
+        "Qwen3.6-35B-A3B-FP8",
+        "Qwen3.6-35B-A3B-fp8-no-thinking",
         "deepseek-v4-flash",
-        "deepseek-v4.1-flash",
-        "deepseek-v4.1-flash-economy",
-        "doubao-seed-2.0-mini",
-        "doubao-seed-2.1-lite",
-        "doubao-seed-evolving",
-        "glm-5.3",
-        "glm-5.3-flash",
-        "glm-5.4",
-        "kimi-k2.8-preview"
+        "gemma-4-31B-it-fp8",
+        "mimo-v25"
       ],
       "openFree": false,
       "hybrid": false,
       "provisional": true
     },
-    "api.poe.com": {
-      "source": "Poe",
+    "api-gateway.merge.dev": {
+      "source": "Merge Gateway",
       "models": [
-        "fireworks-ai/kimi-k2.5-fw",
-        "google/gemma-4-31b",
-        "openai/gpt-5.3-codex-spark"
+        "nvidia/nemotron-3.5-lightning-30b-a3b"
+      ],
+      "openFree": false,
+      "hybrid": false,
+      "provisional": true
+    },
+    "zenmux.ai": {
+      "source": "ZenMux",
+      "models": [
+        "z-ai/glm-4.6v-flash-free",
+        "z-ai/glm-4.7-flash-free"
+      ],
+      "openFree": false,
+      "hybrid": false,
+      "provisional": true
+    },
+    "api.concentrate.ai": {
+      "source": "Concentrate",
+      "models": [
+        "muse-ember-1.1"
       ],
       "openFree": false,
       "hybrid": false,
@@ -316,138 +330,29 @@
       "hybrid": false,
       "provisional": true
     },
-    "api.llmgateway.io": {
-      "source": "LLM Gateway",
-      "models": [],
-      "openFree": false,
-      "hybrid": false,
-      "provisional": true
-    },
-    "api.nan.builders": {
-      "source": "NaN",
+    "nano-gpt.com": {
+      "source": "NanoGPT",
       "models": [
-        "gemma4",
-        "qwen3.6"
+        "auto-model",
+        "nano-gpt-help"
       ],
       "openFree": false,
       "hybrid": false,
       "provisional": true
     },
-    "api.commandcode.ai": {
-      "source": "CommandCode",
+    "coding-plan-endpoint.kuaecloud.net": {
+      "source": "KUAE Cloud Coding Plan",
       "models": [
-        "stealth/glyph-cluster:free"
+        "GLM-4.7"
       ],
       "openFree": false,
       "hybrid": false,
       "provisional": true
     },
-    "api.minimax.io": {
-      "source": "MiniMax Token Plan (minimax.io)",
+    "api.nova.amazon.com": {
+      "source": "Nova",
       "models": [
-        "MiniMax-M2",
-        "MiniMax-M2.1",
-        "MiniMax-M2.5",
-        "MiniMax-M2.5-highspeed",
-        "MiniMax-M2.7",
-        "MiniMax-M2.7-highspeed",
-        "MiniMax-M3",
-        "MiniMax-M3.1-Flash",
-        "MiniMax-M3.1-Flash-Preview"
-      ],
-      "openFree": false,
-      "hybrid": false,
-      "provisional": true
-    },
-    "api.cortecs.ai": {
-      "source": "Cortecs",
-      "models": [],
-      "openFree": false,
-      "hybrid": false,
-      "provisional": true
-    },
-    "api.tokenrouter.com": {
-      "source": "TokenRouter",
-      "models": [
-        "z-ai/glm-5.3-free"
-      ],
-      "openFree": false,
-      "hybrid": false,
-      "provisional": true
-    },
-    "api.empiriolabs.ai": {
-      "source": "EmpirioLabs AI",
-      "models": [
-        "glm-4-5-flash",
-        "glm-4-6v-flash",
-        "glm-4-7-flash"
-      ],
-      "openFree": false,
-      "hybrid": false,
-      "provisional": true
-    },
-    "api.qnaigc.com": {
-      "source": "Qiniu",
-      "models": [
-        "meituan/longcat-flash-lite"
-      ],
-      "openFree": false,
-      "hybrid": false,
-      "provisional": true
-    },
-    "api.reflection.ai": {
-      "source": "Reflection",
-      "models": [
-        "Beam-1.0-501B-A23B"
-      ],
-      "openFree": false,
-      "hybrid": false,
-      "provisional": true
-    },
-    "cheapllm.shop": {
-      "source": "cheapllm.shop",
-      "models": [
-        "deepseek-v4.1-flash-1017"
-      ],
-      "openFree": false,
-      "hybrid": false,
-      "provisional": true
-    },
-    "coding-intl.dashscope.aliyuncs.com": {
-      "source": "Alibaba Coding Plan",
-      "models": [
-        "MiniMax-M2.5",
-        "glm-5",
-        "kimi-k2.5",
-        "qwen3.5-plus",
-        "qwen3.6-plus",
-        "qwen3.7-plus"
-      ],
-      "openFree": false,
-      "hybrid": false,
-      "provisional": true
-    },
-    "token-plan.ap-southeast-1.maas.aliyuncs.com": {
-      "source": "Alibaba Token Plan",
-      "models": [
-        "MiniMax-M2.5",
-        "deepseek-v4-flash-0731",
-        "deepseek-v4.1-flash",
-        "deepseek-v4.1-flash-1017",
-        "glm-5",
-        "glm-5.1",
-        "glm-5.2",
-        "glm-5.3",
-        "kimi-k2.5",
-        "kimi-k2.6",
-        "kimi-k2.7-code",
-        "qwen3.6-flash",
-        "qwen3.6-plus",
-        "qwen3.7-max",
-        "qwen3.7-plus",
-        "qwen3.8-flash",
-        "qwen3.8-max",
-        "qwen4-max"
+        "nova-2-lite-v1"
       ],
       "openFree": false,
       "hybrid": false,
@@ -464,16 +369,29 @@
         "MiniMax-M2.7-highspeed",
         "MiniMax-M3",
         "MiniMax-M3.1-Flash",
-        "MiniMax-M3.1-Flash-Preview"
+        "MiniMax-M3.1-Flash-Preview",
+        "MiniMax-M4"
       ],
       "openFree": false,
       "hybrid": false,
       "provisional": true
     },
-    "api.nova.amazon.com": {
-      "source": "Nova",
+    "api.kimi.com": {
+      "source": "Kimi For Coding (kimi.com)",
       "models": [
-        "nova-2-lite-v1"
+        "k3",
+        "k3-256k",
+        "kimi-for-coding",
+        "kimi-for-coding-highspeed"
+      ],
+      "openFree": false,
+      "hybrid": false,
+      "provisional": true
+    },
+    "api.infomaniak.com": {
+      "source": "Infomaniak",
+      "models": [
+        "mini_lm_l12_v2"
       ],
       "openFree": false,
       "hybrid": false,
@@ -491,6 +409,7 @@
         "exo-free",
         "fledge-alpha-free",
         "flint-40b-free",
+        "flint-v1.1-free",
         "glm-4.7-free",
         "glm-5-free",
         "glm-5.3-flash-free",
@@ -519,6 +438,7 @@
         "minimax-m2.5-free",
         "minimax-m3-free",
         "minimax-m3.1-flash-free",
+        "muse-ember-1.1-free",
         "muse-spark-1.2-contributor-free",
         "muse-spark-1.3-contributor-free",
         "nemotron-3-super-free",
@@ -533,7 +453,9 @@
         "seaglass-alpha-free",
         "space-bunny-free",
         "step-5-preview-free",
+        "subq-savant-1.4-free",
         "tidepool-alpha-free",
+        "tinsel-alpha-free",
         "trinity-large-preview-free",
         "x-preview-f-free"
       ],
@@ -541,41 +463,45 @@
       "hybrid": false,
       "provisional": true
     },
-    "kenari.id": {
-      "source": "Kenari",
+    "api.nan.builders": {
+      "source": "NaN",
       "models": [
-        "beam-1-0:free",
-        "glm-4-6v-flash:free",
-        "glm-4-7-flash:free",
-        "longcat-2-5:free",
-        "nemotron-3-ultra-550b-a55b:free",
-        "particle-1:free",
-        "solar-mini4:free"
+        "gemma4",
+        "qwen3.6"
       ],
       "openFree": false,
       "hybrid": false,
       "provisional": true
     },
-    "coding.dashscope.aliyuncs.com": {
-      "source": "Alibaba Coding Plan (China)",
+    "api.pendra.ai": {
+      "source": "Pendra",
       "models": [
-        "MiniMax-M2.5",
-        "glm-5",
-        "kimi-k2.5",
-        "qwen3.5-plus",
-        "qwen3.6-plus",
-        "qwen3.7-plus"
+        "deepseek-v4-flash",
+        "glm-4.7-flash",
+        "gpt-oss:120b",
+        "llama3.3:70b",
+        "qwen3-coder:30b",
+        "qwen3.6:27b"
       ],
       "openFree": false,
       "hybrid": false,
       "provisional": true
     },
-    "api.z.ai": {
-      "source": "Z.AI",
+    "api.meganova.ai": {
+      "source": "Meganova",
       "models": [
-        "glm-4.5-flash",
-        "glm-4.6v-flash",
-        "glm-4.7-flash"
+        "mistralai/Mistral-Small-3.2-24B-Instruct-2506"
+      ],
+      "openFree": false,
+      "hybrid": false,
+      "provisional": true
+    },
+    "api.poe.com": {
+      "source": "Poe",
+      "models": [
+        "fireworks-ai/kimi-k2.5-fw",
+        "google/gemma-4-31b",
+        "openai/gpt-5.3-codex-spark"
       ],
       "openFree": false,
       "hybrid": false,
@@ -590,100 +516,25 @@
       "hybrid": false,
       "provisional": true
     },
-    "nano-gpt.com": {
-      "source": "NanoGPT",
+    "api.orcarouter.ai": {
+      "source": "OrcaRouter",
       "models": [
-        "auto-model",
-        "kitani/evolve-beta",
-        "nano-gpt-help"
+        "deepseek/deepseek-v4-flash-free",
+        "orcarouter/auto",
+        "orcarouter/free",
+        "tencent/hy3-free",
+        "z-ai/glm-5.3-flash-free"
       ],
       "openFree": false,
       "hybrid": false,
       "provisional": true
     },
-    "token-plan-ams.xiaomimimo.com": {
-      "source": "Xiaomi Token Plan (Europe)",
+    "api.inferall.ai": {
+      "source": "InferAll",
       "models": [
-        "mimo-v2.6-flash"
-      ],
-      "openFree": false,
-      "hybrid": false,
-      "provisional": true
-    },
-    "api.kimi.com": {
-      "source": "Kimi For Coding (kimi.com)",
-      "models": [
-        "k3",
-        "k3-256k",
-        "kimi-for-coding",
-        "kimi-for-coding-highspeed"
-      ],
-      "openFree": false,
-      "hybrid": false,
-      "provisional": true
-    },
-    "token-plan.cn-beijing.maas.aliyuncs.com": {
-      "source": "Alibaba Token Plan (China)",
-      "models": [
-        "MiniMax-M2.5",
-        "deepseek-v4-flash-0731",
-        "deepseek-v4.1-flash",
-        "deepseek-v4.1-flash-1017",
-        "glm-5",
-        "glm-5.1",
-        "glm-5.2",
-        "glm-5.3",
-        "kimi-k2.5",
-        "kimi-k2.6",
-        "kimi-k2.7-code",
-        "qwen3.6-flash",
-        "qwen3.6-plus",
-        "qwen3.7-max",
-        "qwen3.7-plus",
-        "qwen3.8-flash",
-        "qwen3.8-max",
-        "qwen4-max"
-      ],
-      "openFree": false,
-      "hybrid": false,
-      "provisional": true
-    },
-    "api.kimi.ai": {
-      "source": "Kimi For Coding (kimi.ai)",
-      "models": [
-        "k3",
-        "k3-256k",
-        "kimi-for-coding",
-        "kimi-for-coding-highspeed"
-      ],
-      "openFree": false,
-      "hybrid": false,
-      "provisional": true
-    },
-    "inference.hetzner.com": {
-      "source": "Hetzner",
-      "models": [
-        "Qwen/Qwen3.6-35B-A3B-FP8",
-        "Qwen3.8-27B"
-      ],
-      "openFree": false,
-      "hybrid": false,
-      "provisional": true
-    },
-    "openai.bothub.ru": {
-      "source": "Bothub",
-      "models": [
-        "gemma-4-31b-it:free",
-        "nemotron-3-ultra-550b-a55b:free"
-      ],
-      "openFree": false,
-      "hybrid": false,
-      "provisional": true
-    },
-    "coding-plan-endpoint.kuaecloud.net": {
-      "source": "KUAE Cloud Coding Plan",
-      "models": [
-        "GLM-4.7"
+        "nvidia/nemotron-3-ultra-550b-a55b",
+        "nvidia/nemotron-3.5-lightning-30b-a3b",
+        "nvidia/nemotron-3.5-super-vl-120b-a12b"
       ],
       "openFree": false,
       "hybrid": false,
@@ -714,19 +565,6 @@
       "hybrid": false,
       "provisional": true
     },
-    "api.unorouter.com": {
-      "source": "UnoRouter",
-      "models": [
-        "deepseek-v4-flash:free",
-        "gemma-4-31b-it:free",
-        "glm-4.5-flash:free",
-        "nemotron-3-ultra-550b-a55b:free",
-        "step-3.7-flash:free"
-      ],
-      "openFree": false,
-      "hybrid": false,
-      "provisional": true
-    },
     "api.code.umans.ai": {
       "source": "Umans AI Coding Plan",
       "models": [
@@ -734,6 +572,7 @@
         "umans-deepseek-v4-flash-0731",
         "umans-deepseek-v4.1-flash",
         "umans-deepseek-v4.1-flash-1017",
+        "umans-ergo",
         "umans-flash",
         "umans-glm-5.3",
         "umans-glm-5.3-flash",
@@ -744,62 +583,44 @@
       "hybrid": false,
       "provisional": true
     },
-    "api.lkeap.cloud.tencent.com": {
-      "source": "Tencent Coding Plan (China)",
+    "token-plan.maas.qwencloudapi.com": {
+      "source": "Alibaba Token Plan",
       "models": [
-        "tc-code-latest"
+        "MiniMax-M2.5",
+        "deepseek-v4-flash-0731",
+        "deepseek-v4.1-flash",
+        "deepseek-v4.1-flash-1017",
+        "glm-5",
+        "glm-5.1",
+        "glm-5.2",
+        "glm-5.3",
+        "glm-5.4",
+        "kimi-k2.5",
+        "kimi-k2.6",
+        "kimi-k2.7-code",
+        "qwen3.6-flash",
+        "qwen3.6-plus",
+        "qwen3.7-max",
+        "qwen3.7-plus",
+        "qwen3.8-flash",
+        "qwen3.8-max",
+        "qwen4-max"
       ],
       "openFree": false,
       "hybrid": false,
       "provisional": true
     },
-    "inference.baseten.co": {
-      "source": "Baseten",
-      "models": [
-        "deepseek-ai/DeepSeek-V4-Flash-0731",
-        "deepseek-ai/DeepSeek-V4.1-Flash",
-        "moonshotai/Kimi-K3",
-        "nvidia/NVIDIA-Nemotron-3-Ultra-550B-A55B",
-        "nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B",
-        "openai/gpt-oss-120b",
-        "reflection/Beam-1.0",
-        "zai-org/GLM-5.2",
-        "zai-org/GLM-5.2-Fast",
-        "zai-org/GLM-5.3",
-        "zai-org/GLM-5.3-Flash"
-      ],
+    "api.llmgateway.io": {
+      "source": "LLM Gateway",
+      "models": [],
       "openFree": false,
       "hybrid": false,
       "provisional": true
     },
-    "api.zeldoc.ai": {
-      "source": "Zeldoc",
+    "api.commandcode.ai": {
+      "source": "CommandCode",
       "models": [
-        "zdev"
-      ],
-      "openFree": false,
-      "hybrid": false,
-      "provisional": true
-    },
-    "api.pendra.ai": {
-      "source": "Pendra",
-      "models": [
-        "deepseek-v4-flash",
-        "glm-4.7-flash",
-        "gpt-oss:120b",
-        "llama3.3:70b",
-        "qwen3-coder:30b",
-        "qwen3.6:27b"
-      ],
-      "openFree": false,
-      "hybrid": false,
-      "provisional": true
-    },
-    "zenmux.ai": {
-      "source": "ZenMux",
-      "models": [
-        "z-ai/glm-4.6v-flash-free",
-        "z-ai/glm-4.7-flash-free"
+        "stealth/glyph-cluster:free"
       ],
       "openFree": false,
       "hybrid": false,
@@ -814,8 +635,17 @@
       "hybrid": false,
       "provisional": true
     },
+    "token-plan-sgp.xiaomimimo.com": {
+      "source": "Xiaomi Token Plan (Singapore)",
+      "models": [
+        "mimo-v2.6-flash"
+      ],
+      "openFree": false,
+      "hybrid": false,
+      "provisional": true
+    },
     "api.tokenlab.amd.com": {
-      "source": "AMD Token Lab",
+      "source": "AMD Token Lab (Global)",
       "models": [
         "DeepSeek-V4-Flash",
         "DeepSeek-V4.1-Flash",
@@ -829,22 +659,22 @@
       "hybrid": false,
       "provisional": true
     },
-    "api-gateway.merge.dev": {
-      "source": "Merge Gateway",
+    "api.zeldoc.ai": {
+      "source": "Zeldoc",
       "models": [
-        "nvidia/nemotron-3.5-lightning-30b-a3b"
+        "zdev"
       ],
       "openFree": false,
       "hybrid": false,
       "provisional": true
     },
-    "api.inferall.ai": {
-      "source": "InferAll",
+    "api.kimi.ai": {
+      "source": "Kimi For Coding (kimi.ai)",
       "models": [
-        "nvidia/nemotron-3-ultra-550b-a55b",
-        "nvidia/nemotron-3.5-lightning-30b-a3b",
-        "nvidia/nemotron-3.5-super-vl-120b-a12b",
-        "z-ai/glm-5.3-flash"
+        "k3",
+        "k3-256k",
+        "kimi-for-coding",
+        "kimi-for-coding-highspeed"
       ],
       "openFree": false,
       "hybrid": false,
@@ -861,38 +691,64 @@
       "hybrid": false,
       "provisional": true
     },
-    "token-plan-sgp.xiaomimimo.com": {
-      "source": "Xiaomi Token Plan (Singapore)",
+    "router.requesty.ai": {
+      "source": "Requesty",
       "models": [
-        "mimo-v2.6-flash"
+        "gemma-4-31b-it",
+        "nemotron-3-nano-omni-30b-a3b-reasoning",
+        "nemotron-3-ultra-550b-a55b",
+        "nemotron-3.5-lightning-30b-a3b"
       ],
       "openFree": false,
       "hybrid": false,
       "provisional": true
     },
-    "api.meganova.ai": {
-      "source": "Meganova",
+    "api.unorouter.com": {
+      "source": "UnoRouter",
       "models": [
-        "mistralai/Mistral-Small-3.2-24B-Instruct-2506"
+        "deepseek-v4-flash:free",
+        "gemma-4-31b-it:free",
+        "glm-4.5-flash:free",
+        "nemotron-3-ultra-550b-a55b:free",
+        "step-3.7-flash:free"
       ],
       "openFree": false,
       "hybrid": false,
       "provisional": true
     },
-    "model.inferx.net": {
-      "source": "InferX",
+    "apihub.agnes-ai.com": {
+      "source": "Agnes AI",
       "models": [
-        "Agents-A1",
-        "Devstral-2-123B-Instruct-2512-int4-AutoRound",
-        "Ornith-1.0-35B-FP8",
-        "Qwen3-Coder-Next-FP8",
-        "Qwen3-Coder-Next-FP8-no-thinking",
-        "Qwen3.6-27B-FP8",
-        "Qwen3.6-35B-A3B-FP8",
-        "Qwen3.6-35B-A3B-fp8-no-thinking",
-        "deepseek-v4-flash",
-        "gemma-4-31B-it-fp8",
-        "mimo-v25"
+        "agnes-2.0-flash",
+        "agnes-2.5-flash",
+        "agnes-3.0-flash"
+      ],
+      "openFree": false,
+      "hybrid": false,
+      "provisional": true
+    },
+    "kenari.id": {
+      "source": "Kenari",
+      "models": [
+        "glm-4-6v-flash:free",
+        "glm-4-7-flash:free",
+        "muse-ember-1-1:free",
+        "nemotron-3-ultra-550b-a55b:free",
+        "solar-mini-4-5:free"
+      ],
+      "openFree": false,
+      "hybrid": false,
+      "provisional": true
+    },
+    "coding.dashscope.aliyuncs.com": {
+      "source": "Alibaba Coding Plan (China)",
+      "models": [
+        "MiniMax-M2.5",
+        "glm-5",
+        "kimi-k2.5",
+        "qwen3.5-plus",
+        "qwen3.6-plus",
+        "qwen3.7-plus"
       ],
       "openFree": false,
       "hybrid": false,
@@ -907,26 +763,186 @@
       "hybrid": false,
       "provisional": true
     },
-    "api.orcarouter.ai": {
-      "source": "OrcaRouter",
+    "openai.bothub.ru": {
+      "source": "Bothub",
       "models": [
-        "deepseek/deepseek-v4-flash-free",
-        "orcarouter/auto",
-        "orcarouter/free",
-        "tencent/hy3-free",
-        "z-ai/glm-5.3-flash-free"
+        "gemma-4-31b-it:free",
+        "nemotron-3-ultra-550b-a55b:free"
       ],
       "openFree": false,
       "hybrid": false,
       "provisional": true
     },
-    "router.requesty.ai": {
-      "source": "Requesty",
+    "api.empiriolabs.ai": {
+      "source": "EmpirioLabs AI",
       "models": [
-        "gemma-4-31b-it",
-        "nemotron-3-nano-omni-30b-a3b-reasoning",
-        "nemotron-3-ultra-550b-a55b",
-        "nemotron-3.5-lightning-30b-a3b"
+        "glm-4-5-flash",
+        "glm-4-6v-flash",
+        "glm-4-7-flash"
+      ],
+      "openFree": false,
+      "hybrid": false,
+      "provisional": true
+    },
+    "api.z.ai": {
+      "source": "Z.AI Coding Plan",
+      "models": [
+        "glm-5.3",
+        "glm-5.3-flash",
+        "glm-5.4"
+      ],
+      "openFree": false,
+      "hybrid": false,
+      "provisional": true
+    },
+    "api.cortecs.ai": {
+      "source": "Cortecs",
+      "models": [],
+      "openFree": false,
+      "hybrid": false,
+      "provisional": true
+    },
+    "ark.cn-beijing.volces.com": {
+      "source": "Volcengine Ark Coding Plan",
+      "models": [
+        "deepseek-v4-flash",
+        "deepseek-v4.1-flash",
+        "deepseek-v4.1-flash-economy",
+        "doubao-seed-2.0-mini",
+        "doubao-seed-2.1-lite",
+        "doubao-seed-evolving",
+        "glm-5.3",
+        "glm-5.3-flash",
+        "glm-5.4",
+        "kimi-k2.8-preview",
+        "kimi-k3"
+      ],
+      "openFree": false,
+      "hybrid": false,
+      "provisional": true
+    },
+    "api.reflection.ai": {
+      "source": "Reflection",
+      "models": [
+        "Beam-1.0-501B-A23B"
+      ],
+      "openFree": false,
+      "hybrid": false,
+      "provisional": true
+    },
+    "open.bigmodel.cn": {
+      "source": "Zhipu AI Coding Plan",
+      "models": [
+        "glm-5.3",
+        "glm-5.3-flash",
+        "glm-5.4"
+      ],
+      "openFree": false,
+      "hybrid": false,
+      "provisional": true
+    },
+    "api.lkeap.cloud.tencent.com": {
+      "source": "Tencent Coding Plan (China)",
+      "models": [
+        "tc-code-latest"
+      ],
+      "openFree": false,
+      "hybrid": false,
+      "provisional": true
+    },
+    "token-plan.maas.qianwenaiapi.com": {
+      "source": "Alibaba Token Plan (China)",
+      "models": [
+        "MiniMax-M2.5",
+        "deepseek-v4-flash-0731",
+        "deepseek-v4.1-flash",
+        "deepseek-v4.1-flash-1017",
+        "glm-5",
+        "glm-5.1",
+        "glm-5.2",
+        "glm-5.3",
+        "glm-5.4",
+        "kimi-k2.5",
+        "kimi-k2.6",
+        "kimi-k2.7-code",
+        "qwen3.6-flash",
+        "qwen3.6-plus",
+        "qwen3.7-max",
+        "qwen3.7-plus",
+        "qwen3.8-flash",
+        "qwen3.8-max",
+        "qwen4-max"
+      ],
+      "openFree": false,
+      "hybrid": false,
+      "provisional": true
+    },
+    "cheapllm.shop": {
+      "source": "cheapllm.shop",
+      "models": [
+        "deepseek-v4.1-flash-1017"
+      ],
+      "openFree": false,
+      "hybrid": false,
+      "provisional": true
+    },
+    "api.qnaigc.com": {
+      "source": "Qiniu",
+      "models": [
+        "meituan/longcat-flash-lite"
+      ],
+      "openFree": false,
+      "hybrid": false,
+      "provisional": true
+    },
+    "api.minimax.io": {
+      "source": "MiniMax Token Plan (minimax.io)",
+      "models": [
+        "MiniMax-M2",
+        "MiniMax-M2.1",
+        "MiniMax-M2.5",
+        "MiniMax-M2.5-highspeed",
+        "MiniMax-M2.7",
+        "MiniMax-M2.7-highspeed",
+        "MiniMax-M3",
+        "MiniMax-M3.1-Flash",
+        "MiniMax-M3.1-Flash-Preview",
+        "MiniMax-M4"
+      ],
+      "openFree": false,
+      "hybrid": false,
+      "provisional": true
+    },
+    "coding-intl.dashscope.aliyuncs.com": {
+      "source": "Alibaba Coding Plan",
+      "models": [
+        "MiniMax-M2.5",
+        "glm-5",
+        "kimi-k2.5",
+        "qwen3.5-plus",
+        "qwen3.6-plus",
+        "qwen3.7-plus"
+      ],
+      "openFree": false,
+      "hybrid": false,
+      "provisional": true
+    },
+    "token-plan-ams.xiaomimimo.com": {
+      "source": "Xiaomi Token Plan (Europe)",
+      "models": [
+        "mimo-v2.6-flash"
+      ],
+      "openFree": false,
+      "hybrid": false,
+      "provisional": true
+    },
+    "tokenharbor.ai": {
+      "source": "Token Harbor",
+      "models": [
+        "deepseek-v4-flash:free",
+        "deepseek-v4.1-flash:free",
+        "mimo-v2.5:free",
+        "mimo-v2.6-flash:free"
       ],
       "openFree": false,
       "hybrid": false,
@@ -936,164 +952,6 @@
   "hostSources": {
     "openrouter.ai": [
       "openrouter"
-    ],
-    "api.infomaniak.com": [
-      "modelsdev"
-    ],
-    "ark.cn-beijing.volces.com": [
-      "modelsdev"
-    ],
-    "api.poe.com": [
-      "modelsdev"
-    ],
-    "api.edenai.run": [
-      "modelsdev"
-    ],
-    "api.llmgateway.io": [
-      "modelsdev"
-    ],
-    "api.nan.builders": [
-      "modelsdev"
-    ],
-    "api.commandcode.ai": [
-      "modelsdev"
-    ],
-    "api.minimax.io": [
-      "modelsdev"
-    ],
-    "open.bigmodel.cn": [
-      "freellm",
-      "modelsdev"
-    ],
-    "api.cortecs.ai": [
-      "modelsdev"
-    ],
-    "api.tokenrouter.com": [
-      "modelsdev"
-    ],
-    "api.empiriolabs.ai": [
-      "modelsdev"
-    ],
-    "api.qnaigc.com": [
-      "modelsdev"
-    ],
-    "api.reflection.ai": [
-      "modelsdev"
-    ],
-    "cheapllm.shop": [
-      "modelsdev"
-    ],
-    "coding-intl.dashscope.aliyuncs.com": [
-      "modelsdev"
-    ],
-    "token-plan.ap-southeast-1.maas.aliyuncs.com": [
-      "modelsdev"
-    ],
-    "apihub.agnes-ai.com": [
-      "freellm",
-      "modelsdev"
-    ],
-    "api.minimax.cn": [
-      "modelsdev"
-    ],
-    "api.nova.amazon.com": [
-      "modelsdev"
-    ],
-    "opencode.ai": [
-      "modelsdev"
-    ],
-    "kenari.id": [
-      "modelsdev"
-    ],
-    "coding.dashscope.aliyuncs.com": [
-      "modelsdev"
-    ],
-    "api.z.ai": [
-      "modelsdev"
-    ],
-    "token-plan-cn.xiaomimimo.com": [
-      "modelsdev"
-    ],
-    "nano-gpt.com": [
-      "modelsdev"
-    ],
-    "token-plan-ams.xiaomimimo.com": [
-      "modelsdev"
-    ],
-    "api.kimi.com": [
-      "modelsdev"
-    ],
-    "token-plan.cn-beijing.maas.aliyuncs.com": [
-      "modelsdev"
-    ],
-    "api.kimi.ai": [
-      "modelsdev"
-    ],
-    "inference.hetzner.com": [
-      "modelsdev"
-    ],
-    "openai.bothub.ru": [
-      "modelsdev"
-    ],
-    "coding-plan-endpoint.kuaecloud.net": [
-      "modelsdev"
-    ],
-    "api.scnet.cn": [
-      "modelsdev"
-    ],
-    "api.unorouter.com": [
-      "modelsdev"
-    ],
-    "api.code.umans.ai": [
-      "modelsdev"
-    ],
-    "api.lkeap.cloud.tencent.com": [
-      "modelsdev"
-    ],
-    "inference.baseten.co": [
-      "modelsdev"
-    ],
-    "api.zeldoc.ai": [
-      "modelsdev"
-    ],
-    "api.pendra.ai": [
-      "modelsdev"
-    ],
-    "zenmux.ai": [
-      "modelsdev"
-    ],
-    "obscurify.ai": [
-      "modelsdev"
-    ],
-    "api.tokenlab.amd.com": [
-      "modelsdev"
-    ],
-    "api-gateway.merge.dev": [
-      "modelsdev"
-    ],
-    "api.inferall.ai": [
-      "modelsdev"
-    ],
-    "inference.poolside.ai": [
-      "modelsdev"
-    ],
-    "token-plan-sgp.xiaomimimo.com": [
-      "modelsdev"
-    ],
-    "api.meganova.ai": [
-      "modelsdev"
-    ],
-    "model.inferx.net": [
-      "modelsdev"
-    ],
-    "api.regolo.ai": [
-      "modelsdev"
-    ],
-    "api.orcarouter.ai": [
-      "modelsdev"
-    ],
-    "router.requesty.ai": [
-      "modelsdev"
     ],
     "integrate.api.nvidia.com": [
       "freellm"
@@ -1113,10 +971,16 @@
     "oai.endpoints.kepler.ai.cloud.ovh.net": [
       "freellm"
     ],
+    "apihub.agnes-ai.com": [
+      "freellm"
+    ],
     "api.aionlabs.ai": [
       "freellm"
     ],
     "proxy.gonkabroker.com": [
+      "freellm"
+    ],
+    "open.bigmodel.cn": [
       "freellm"
     ],
     "glhf.chat": [
@@ -1359,60 +1223,64 @@
     ],
     "api.tokenlab.amd.com": [
       "modelsdev"
+    ],
+    "token-plan.maas.qwencloudapi.com": [
+      "modelsdev"
+    ],
+    "token-plan.maas.qianwenaiapi.com": [
+      "modelsdev"
+    ],
+    "tokenharbor.ai": [
+      "modelsdev"
     ]
   },
   "droppedHosts": [],
   "degradedSources": [],
   "sourceFetchedAt": {
-    "openrouter": 1796143884949,
-    "modelsdev": 1796143884949,
-    "freellm": 1796143884949
+    "openrouter": 1797349562946,
+    "modelsdev": 1797341802598,
+    "freellm": 1797349562946
   },
   "sourceCond": {
     "openrouter": {
-      "lastModified": "Tue, 01 Dec 2026 16:49:47 GMT"
-    },
-    "modelsdev": {
-      "etag": "\"5287322e1f76057356cd4b36c4c3e0bf\""
+      "lastModified": ""
     },
     "freellm": {
-      "etag": "\"4816184e404876a91191c03443133757cdcc63b555015295228396b4adc53eb5\""
+      "etag": "\"15cf97b6c175b2965d17b2b0cbb9a3e4a5756351cd5f467e18a7a76b8271b587\""
+    },
+    "modelsdev": {
+      "etag": "\"6b5fd1f37a221e16c2f9fb1dbd97c6db\""
     }
   },
   "sourceHash": {
-    "openrouter": "fa5d75477b00eb3eb34b707bbc2d85b4cd68437d89c5b261ad92515b0355f2d6",
-    "modelsdev": "5287322e1f76057356cd4b36c4c3e0bfa0f7827f193eb2184e38b36d7b02d893",
-    "freellm": "d894f814bd5de5a1f09c2d5af6239f7f96204e7a1a75b5f0502af05d34dc4bef"
+    "openrouter": "0d09f78ab2130f5601beee0436f991e9bd7efc180ec132d017b2ac9ba79b6ec7",
+    "modelsdev": "6b5fd1f37a221e16c2f9fb1dbd97c6db7e7a9bad3c6380f8e289740eea22989a",
+    "freellm": "65d45674fd85ba1a1c925c8daa9f77c69865c26530fb7d49e38a1fe28edf1b53"
   },
   "probe": {
     "api.aionlabs.ai": {
-      "at": "2026-12-01T16:21:40.601Z",
-      "state": "listed",
-      "detail": "",
-      "listedCount": 6,
+      "at": "2026-12-15T13:31:41.273Z",
+      "state": "unreachable",
+      "detail": "直连失败(ENOTFOUND)；代理 http://127.0.0.1:10808 也失败(ECONNREFUSED)",
+      "listedCount": 0,
       "missing": [],
       "missingCount": 0,
-      "unverifiable": false,
-      "anon": {
-        "ok": false,
-        "model": "",
-        "detail": "HTTP 401（连续 3 个模型都要鉴权，判定端点需 Key，停止后续试探）"
-      }
+      "unverifiable": false
     },
     "api.cohere.com": {
-      "at": "2026-12-01T16:21:40.601Z",
-      "state": "needs_key",
-      "detail": "HTTP 403",
+      "at": "2026-12-15T13:31:41.273Z",
+      "state": "unreachable",
+      "detail": "直连失败(ENOTFOUND)；代理 http://127.0.0.1:10808 也失败(ECONNREFUSED)",
       "listedCount": 0,
       "missing": [],
       "missingCount": 0,
       "unverifiable": false
     },
     "open.bigmodel.cn": {
-      "at": "2026-12-01T16:21:40.601Z",
-      "state": "needs_key",
-      "detail": "HTTP 200 但无模型列表",
-      "apiBase": "https://open.bigmodel.cn/api/v1",
+      "at": "2026-12-15T13:31:41.273Z",
+      "state": "unreachable",
+      "detail": "直连失败(ENOTFOUND)；代理 http://127.0.0.1:10808 也失败(ECONNREFUSED)",
+      "apiBase": "",
       "listedCount": 0,
       "missing": [],
       "missingCount": 0,
@@ -1420,26 +1288,18 @@
       "candidate": true
     },
     "api.cloudflare.com": {
-      "at": "2026-12-01T16:21:40.601Z",
+      "at": "2026-12-15T13:31:41.273Z",
       "state": "skip",
       "detail": "接入点含占位符, 无法探测"
     },
     "router.huggingface.co": {
-      "at": "2026-12-01T16:21:40.601Z",
-      "state": "listed",
-      "detail": "",
-      "listedCount": 101,
-      "missing": [
-        "Qwen/Qwen2.5-Coder-7B-Instruct",
-        "Qwen/Qwen2.5-7B-Instruct"
-      ],
-      "missingCount": 2,
-      "unverifiable": false,
-      "anon": {
-        "ok": false,
-        "model": "",
-        "detail": "HTTP 401（连续 3 个模型都要鉴权，判定端点需 Key，停止后续试探）"
-      }
+      "at": "2026-12-15T13:31:41.273Z",
+      "state": "unreachable",
+      "detail": "直连失败(ENOTFOUND)；代理 http://127.0.0.1:10808 也失败(ECONNREFUSED)",
+      "listedCount": 0,
+      "missing": [],
+      "missingCount": 0,
+      "unverifiable": false
     },
     "api.kilo.ai": {
       "at": "2026-09-29T17:42:17.735Z",
@@ -1453,18 +1313,13 @@
       "candidate": true
     },
     "api.llm7.io": {
-      "at": "2026-12-01T16:21:40.601Z",
-      "state": "listed",
-      "detail": "",
-      "listedCount": 87,
+      "at": "2026-12-15T13:31:41.273Z",
+      "state": "unreachable",
+      "detail": "直连失败(ENOTFOUND)；代理 http://127.0.0.1:10808 也失败(ECONNREFUSED)",
+      "listedCount": 0,
       "missing": [],
       "missingCount": 0,
-      "unverifiable": false,
-      "anon": {
-        "ok": false,
-        "model": "",
-        "detail": "HTTP 401（连续 3 个模型都要鉴权，判定端点需 Key，停止后续试探）"
-      }
+      "unverifiable": false
     },
     "api-inference.modelscope.cn": {
       "at": "2026-11-14T11:38:30.756Z",
@@ -1495,9 +1350,9 @@
       }
     },
     "ollama.com": {
-      "at": "2026-12-01T16:21:40.601Z",
-      "state": "no_list",
-      "detail": "HTTP 404",
+      "at": "2026-12-15T13:31:41.273Z",
+      "state": "unreachable",
+      "detail": "直连失败(ENOTFOUND)；代理 http://127.0.0.1:10808 也失败(ECONNREFUSED)",
       "listedCount": 0,
       "missing": [],
       "missingCount": 0,
@@ -1520,19 +1375,19 @@
       }
     },
     "api.siliconflow.cn": {
-      "at": "2026-12-01T16:21:40.601Z",
-      "state": "needs_key",
-      "detail": "HTTP 401",
+      "at": "2026-12-15T13:31:41.273Z",
+      "state": "unreachable",
+      "detail": "直连失败(ENOTFOUND)；代理 http://127.0.0.1:10808 也失败(ECONNREFUSED)",
       "listedCount": 0,
       "missing": [],
       "missingCount": 0,
       "unverifiable": false
     },
     "apihub.agnes-ai.com": {
-      "at": "2026-12-01T16:21:40.601Z",
-      "state": "needs_key",
-      "detail": "HTTP 401",
-      "apiBase": "https://apihub.agnes-ai.com/v1",
+      "at": "2026-12-15T13:31:41.273Z",
+      "state": "unreachable",
+      "detail": "直连失败(ENOTFOUND)；代理 http://127.0.0.1:10808 也失败(ECONNREFUSED)",
+      "apiBase": "",
       "listedCount": 0,
       "missing": [],
       "missingCount": 0,
@@ -1558,9 +1413,9 @@
       }
     },
     "glhf.chat": {
-      "at": "2026-12-01T16:21:40.601Z",
-      "state": "no_list",
-      "detail": "HTTP 526",
+      "at": "2026-12-15T13:31:41.273Z",
+      "state": "unreachable",
+      "detail": "直连失败(ENOTFOUND)；代理 http://127.0.0.1:10808 也失败(ECONNREFUSED)",
       "listedCount": 0,
       "missing": [],
       "missingCount": 0,
@@ -1585,10 +1440,10 @@
       "unverifiable": false
     },
     "token-plan-cn.xiaomimimo.com": {
-      "at": "2026-12-01T16:21:40.601Z",
-      "state": "needs_key",
-      "detail": "HTTP 401",
-      "apiBase": "https://token-plan-cn.xiaomimimo.com/v1",
+      "at": "2026-12-15T13:31:41.273Z",
+      "state": "unreachable",
+      "detail": "直连失败(ENOTFOUND)；代理 http://127.0.0.1:10808 也失败(ECONNREFUSED)",
+      "apiBase": "",
       "listedCount": 0,
       "missing": [],
       "missingCount": 0,
@@ -1607,10 +1462,10 @@
       "candidate": true
     },
     "openai.bothub.ru": {
-      "at": "2026-12-01T16:21:40.601Z",
-      "state": "needs_key",
-      "detail": "HTTP 401",
-      "apiBase": "https://openai.bothub.ru/v1",
+      "at": "2026-12-15T13:31:41.273Z",
+      "state": "unreachable",
+      "detail": "直连失败(ENOTFOUND)；代理 http://127.0.0.1:10808 也失败(ECONNREFUSED)",
+      "apiBase": "",
       "listedCount": 0,
       "missing": [],
       "missingCount": 0,
@@ -1618,20 +1473,15 @@
       "candidate": true
     },
     "nano-gpt.com": {
-      "at": "2026-12-01T16:21:40.601Z",
-      "state": "listed",
-      "detail": "",
-      "apiBase": "https://nano-gpt.com/v1",
-      "listedCount": 603,
+      "at": "2026-12-15T13:31:41.273Z",
+      "state": "unreachable",
+      "detail": "直连失败(ENOTFOUND)；代理 http://127.0.0.1:10808 也失败(ECONNREFUSED)",
+      "apiBase": "",
+      "listedCount": 0,
       "missing": [],
       "missingCount": 0,
       "unverifiable": false,
-      "candidate": true,
-      "anon": {
-        "ok": false,
-        "model": "",
-        "detail": "HTTP 401（连续 3 个模型都要鉴权，判定端点需 Key，停止后续试探）"
-      }
+      "candidate": true
     },
     "token-plan.ap-southeast-1.maas.aliyuncs.com": {
       "at": "2026-12-01T16:21:40.601Z",
@@ -1645,10 +1495,10 @@
       "candidate": true
     },
     "api.z.ai": {
-      "at": "2026-12-01T16:21:40.601Z",
-      "state": "needs_key",
-      "detail": "HTTP 200 但无模型列表",
-      "apiBase": "https://api.z.ai/api/v1",
+      "at": "2026-12-15T13:31:41.273Z",
+      "state": "unreachable",
+      "detail": "直连失败(ENOTFOUND)；代理 http://127.0.0.1:10808 也失败(ECONNREFUSED)",
+      "apiBase": "",
       "listedCount": 0,
       "missing": [],
       "missingCount": 0,
@@ -1656,10 +1506,10 @@
       "candidate": true
     },
     "api.nova.amazon.com": {
-      "at": "2026-12-01T16:21:40.601Z",
-      "state": "exists",
-      "detail": "HTTP 500（同轮其它路径返 404, 说明该服务认得路径）",
-      "apiBase": "https://api.nova.amazon.com/v1",
+      "at": "2026-12-15T13:31:41.273Z",
+      "state": "unreachable",
+      "detail": "直连失败(ENOTFOUND)；代理 http://127.0.0.1:10808 也失败(ECONNREFUSED)",
+      "apiBase": "",
       "listedCount": 0,
       "missing": [],
       "missingCount": 0,
@@ -1667,27 +1517,22 @@
       "candidate": true
     },
     "coding.dashscope.aliyuncs.com": {
-      "at": "2026-12-01T16:21:40.601Z",
-      "state": "listed",
-      "detail": "",
-      "apiBase": "https://coding.dashscope.aliyuncs.com/v1",
-      "listedCount": 6,
+      "at": "2026-12-15T13:31:41.273Z",
+      "state": "unreachable",
+      "detail": "直连失败(ENOTFOUND)；代理 http://127.0.0.1:10808 也失败(ECONNREFUSED)",
+      "apiBase": "",
+      "listedCount": 0,
       "missing": [],
       "missingCount": 0,
       "unverifiable": false,
-      "candidate": true,
-      "anon": {
-        "ok": false,
-        "model": "",
-        "detail": "HTTP 401（连续 3 个模型都要鉴权，判定端点需 Key，停止后续试探）"
-      }
+      "candidate": true
     },
     "api.llmgateway.io": {
-      "at": "2026-12-01T00:58:05.018Z",
+      "at": "2026-12-13T15:47:44.041Z",
       "state": "listed",
       "detail": "",
       "apiBase": "https://api.llmgateway.io/v1",
-      "listedCount": 341,
+      "listedCount": 354,
       "missing": [],
       "missingCount": 0,
       "unverifiable": false,
@@ -1699,36 +1544,26 @@
       }
     },
     "api.regolo.ai": {
-      "at": "2026-12-01T16:21:40.601Z",
-      "state": "listed",
-      "detail": "",
-      "apiBase": "https://api.regolo.ai/v1",
-      "listedCount": 17,
+      "at": "2026-12-15T13:31:41.273Z",
+      "state": "unreachable",
+      "detail": "直连失败(ENOTFOUND)；代理 http://127.0.0.1:10808 也失败(ECONNREFUSED)",
+      "apiBase": "",
+      "listedCount": 0,
       "missing": [],
       "missingCount": 0,
       "unverifiable": false,
-      "candidate": true,
-      "anon": {
-        "ok": false,
-        "model": "",
-        "detail": "HTTP 401（连续 3 个模型都要鉴权，判定端点需 Key，停止后续试探）"
-      }
+      "candidate": true
     },
     "kenari.id": {
-      "at": "2026-12-01T16:21:40.601Z",
-      "state": "listed",
-      "detail": "",
-      "apiBase": "https://kenari.id/v1",
-      "listedCount": 108,
+      "at": "2026-12-15T13:31:41.273Z",
+      "state": "unreachable",
+      "detail": "直连失败(ENOTFOUND)；代理 http://127.0.0.1:10808 也失败(ECONNREFUSED)",
+      "apiBase": "",
+      "listedCount": 0,
       "missing": [],
       "missingCount": 0,
       "unverifiable": false,
-      "candidate": true,
-      "anon": {
-        "ok": false,
-        "model": "",
-        "detail": "HTTP 401（连续 3 个模型都要鉴权，判定端点需 Key，停止后续试探）"
-      }
+      "candidate": true
     },
     "dashscope.aliyuncs.com": {
       "at": "2026-12-01T00:58:05.018Z",
@@ -1742,10 +1577,10 @@
       "candidate": true
     },
     "api.pendra.ai": {
-      "at": "2026-12-01T16:21:40.601Z",
-      "state": "needs_key",
-      "detail": "HTTP 401",
-      "apiBase": "https://api.pendra.ai/v1",
+      "at": "2026-12-15T13:31:41.273Z",
+      "state": "unreachable",
+      "detail": "直连失败(ENOTFOUND)；代理 http://127.0.0.1:10808 也失败(ECONNREFUSED)",
+      "apiBase": "",
       "listedCount": 0,
       "missing": [],
       "missingCount": 0,
@@ -1753,10 +1588,10 @@
       "candidate": true
     },
     "inference.poolside.ai": {
-      "at": "2026-12-01T16:21:40.601Z",
-      "state": "needs_key",
-      "detail": "HTTP 401",
-      "apiBase": "https://inference.poolside.ai/v1",
+      "at": "2026-12-15T13:31:41.273Z",
+      "state": "unreachable",
+      "detail": "直连失败(ENOTFOUND)；代理 http://127.0.0.1:10808 也失败(ECONNREFUSED)",
+      "apiBase": "",
       "listedCount": 0,
       "missing": [],
       "missingCount": 0,
@@ -1764,10 +1599,10 @@
       "candidate": true
     },
     "api.minimax.cn": {
-      "at": "2026-12-01T16:21:40.601Z",
-      "state": "needs_key",
-      "detail": "HTTP 401",
-      "apiBase": "https://api.minimax.cn/v1",
+      "at": "2026-12-15T13:31:41.273Z",
+      "state": "unreachable",
+      "detail": "直连失败(ENOTFOUND)；代理 http://127.0.0.1:10808 也失败(ECONNREFUSED)",
+      "apiBase": "",
       "listedCount": 0,
       "missing": [],
       "missingCount": 0,
@@ -1775,10 +1610,10 @@
       "candidate": true
     },
     "token-plan-ams.xiaomimimo.com": {
-      "at": "2026-12-01T16:21:40.601Z",
-      "state": "needs_key",
-      "detail": "HTTP 401",
-      "apiBase": "https://token-plan-ams.xiaomimimo.com/v1",
+      "at": "2026-12-15T13:31:41.273Z",
+      "state": "unreachable",
+      "detail": "直连失败(ENOTFOUND)；代理 http://127.0.0.1:10808 也失败(ECONNREFUSED)",
+      "apiBase": "",
       "listedCount": 0,
       "missing": [],
       "missingCount": 0,
@@ -1786,10 +1621,10 @@
       "candidate": true
     },
     "api.zeldoc.ai": {
-      "at": "2026-12-01T16:21:40.601Z",
-      "state": "needs_key",
-      "detail": "HTTP 401",
-      "apiBase": "https://api.zeldoc.ai/v1",
+      "at": "2026-12-15T13:31:41.273Z",
+      "state": "unreachable",
+      "detail": "直连失败(ENOTFOUND)；代理 http://127.0.0.1:10808 也失败(ECONNREFUSED)",
+      "apiBase": "",
       "listedCount": 0,
       "missing": [],
       "missingCount": 0,
@@ -1797,43 +1632,26 @@
       "candidate": true
     },
     "api.unorouter.com": {
-      "at": "2026-12-01T16:21:40.601Z",
-      "state": "listed",
-      "detail": "",
-      "apiBase": "https://api.unorouter.com/v1",
-      "listedCount": 318,
-      "missing": [
-        "gemma-4-31b-it:free"
-      ],
-      "missingCount": 1,
+      "at": "2026-12-15T13:31:41.273Z",
+      "state": "unreachable",
+      "detail": "直连失败(ENOTFOUND)；代理 http://127.0.0.1:10808 也失败(ECONNREFUSED)",
+      "apiBase": "",
+      "listedCount": 0,
+      "missing": [],
+      "missingCount": 0,
       "unverifiable": false,
-      "candidate": true,
-      "anon": {
-        "ok": false,
-        "model": "",
-        "detail": "HTTP 401（连续 3 个模型都要鉴权，判定端点需 Key，停止后续试探）"
-      }
+      "candidate": true
     },
     "router.requesty.ai": {
-      "at": "2026-12-01T16:21:40.601Z",
-      "state": "listed",
-      "detail": "",
-      "apiBase": "https://router.requesty.ai/v1",
-      "listedCount": 785,
-      "missing": [
-        "gemma-4-31b-it",
-        "nemotron-3-nano-omni-30b-a3b-reasoning",
-        "nemotron-3-ultra-550b-a55b",
-        "nemotron-3.5-lightning-30b-a3b"
-      ],
-      "missingCount": 4,
+      "at": "2026-12-15T13:31:41.273Z",
+      "state": "unreachable",
+      "detail": "直连失败(ENOTFOUND)；代理 http://127.0.0.1:10808 也失败(ECONNREFUSED)",
+      "apiBase": "",
+      "listedCount": 0,
+      "missing": [],
+      "missingCount": 0,
       "unverifiable": false,
-      "candidate": true,
-      "anon": {
-        "ok": false,
-        "model": "",
-        "detail": "HTTP 401（连续 3 个模型都要鉴权，判定端点需 Key，停止后续试探）"
-      }
+      "candidate": true
     },
     "api.llama.com": {
       "at": "2026-10-19T18:38:47.730Z",
@@ -1865,10 +1683,10 @@
       }
     },
     "api.tokenrouter.com": {
-      "at": "2026-12-01T16:21:40.601Z",
-      "state": "needs_key",
-      "detail": "HTTP 401",
-      "apiBase": "https://api.tokenrouter.com/v1",
+      "at": "2026-12-15T13:31:41.273Z",
+      "state": "unreachable",
+      "detail": "直连失败(ENOTFOUND)；代理 http://127.0.0.1:10808 也失败(ECONNREFUSED)",
+      "apiBase": "",
       "listedCount": 0,
       "missing": [],
       "missingCount": 0,
@@ -1887,9 +1705,9 @@
       "candidate": true
     },
     "api.infomaniak.com": {
-      "at": "2026-12-01T16:21:40.601Z",
-      "state": "no_list",
-      "detail": "HTTP 404",
+      "at": "2026-12-15T13:31:41.273Z",
+      "state": "unreachable",
+      "detail": "直连失败(ENOTFOUND)；代理 http://127.0.0.1:10808 也失败(ECONNREFUSED)",
       "apiBase": "",
       "listedCount": 0,
       "missing": [],
@@ -1898,30 +1716,21 @@
       "candidate": true
     },
     "api.poe.com": {
-      "at": "2026-12-01T16:21:40.601Z",
-      "state": "listed",
-      "detail": "",
-      "apiBase": "https://api.poe.com/v1",
-      "listedCount": 296,
-      "missing": [
-        "fireworks-ai/kimi-k2.5-fw",
-        "google/gemma-4-31b",
-        "openai/gpt-5.3-codex-spark"
-      ],
-      "missingCount": 3,
+      "at": "2026-12-15T13:31:41.273Z",
+      "state": "unreachable",
+      "detail": "直连失败(ENOTFOUND)；代理 http://127.0.0.1:10808 也失败(ECONNREFUSED)",
+      "apiBase": "",
+      "listedCount": 0,
+      "missing": [],
+      "missingCount": 0,
       "unverifiable": false,
-      "candidate": true,
-      "anon": {
-        "ok": false,
-        "model": "",
-        "detail": "HTTP 400"
-      }
+      "candidate": true
     },
     "api.minimax.io": {
-      "at": "2026-12-01T16:21:40.601Z",
-      "state": "needs_key",
-      "detail": "HTTP 401",
-      "apiBase": "https://api.minimax.io/v1",
+      "at": "2026-12-15T13:31:41.273Z",
+      "state": "unreachable",
+      "detail": "直连失败(ENOTFOUND)；代理 http://127.0.0.1:10808 也失败(ECONNREFUSED)",
+      "apiBase": "",
       "listedCount": 0,
       "missing": [],
       "missingCount": 0,
@@ -1929,26 +1738,21 @@
       "candidate": true
     },
     "api.empiriolabs.ai": {
-      "at": "2026-12-01T16:21:40.601Z",
-      "state": "listed",
-      "detail": "",
-      "apiBase": "https://api.empiriolabs.ai/v1",
-      "listedCount": 247,
+      "at": "2026-12-15T13:31:41.273Z",
+      "state": "unreachable",
+      "detail": "直连失败(ENOTFOUND)；代理 http://127.0.0.1:10808 也失败(ECONNREFUSED)",
+      "apiBase": "",
+      "listedCount": 0,
       "missing": [],
       "missingCount": 0,
       "unverifiable": false,
-      "candidate": true,
-      "anon": {
-        "ok": false,
-        "model": "",
-        "detail": "HTTP 401（连续 3 个模型都要鉴权，判定端点需 Key，停止后续试探）"
-      }
+      "candidate": true
     },
     "model.inferx.net": {
-      "at": "2026-12-01T16:21:40.601Z",
-      "state": "needs_key",
-      "detail": "HTTP 401",
-      "apiBase": "https://model.inferx.net/v1",
+      "at": "2026-12-15T13:31:41.273Z",
+      "state": "unreachable",
+      "detail": "直连失败(ENOTFOUND)；代理 http://127.0.0.1:10808 也失败(ECONNREFUSED)",
+      "apiBase": "",
       "listedCount": 0,
       "missing": [],
       "missingCount": 0,
@@ -1956,42 +1760,32 @@
       "candidate": true
     },
     "api.code.umans.ai": {
-      "at": "2026-12-01T16:21:40.601Z",
-      "state": "listed",
-      "detail": "",
-      "apiBase": "https://api.code.umans.ai/v1",
-      "listedCount": 6,
-      "missing": [],
-      "missingCount": 0,
-      "unverifiable": true,
-      "candidate": true,
-      "anon": {
-        "ok": false,
-        "model": "",
-        "detail": "HTTP 401（连续 3 个模型都要鉴权，判定端点需 Key，停止后续试探）"
-      }
-    },
-    "coding-intl.dashscope.aliyuncs.com": {
-      "at": "2026-12-01T16:21:40.601Z",
-      "state": "listed",
-      "detail": "",
-      "apiBase": "https://coding-intl.dashscope.aliyuncs.com/v1",
-      "listedCount": 6,
+      "at": "2026-12-15T13:31:41.273Z",
+      "state": "unreachable",
+      "detail": "直连失败(ENOTFOUND)；代理 http://127.0.0.1:10808 也失败(ECONNREFUSED)",
+      "apiBase": "",
+      "listedCount": 0,
       "missing": [],
       "missingCount": 0,
       "unverifiable": false,
-      "candidate": true,
-      "anon": {
-        "ok": false,
-        "model": "",
-        "detail": "HTTP 401（连续 3 个模型都要鉴权，判定端点需 Key，停止后续试探）"
-      }
+      "candidate": true
+    },
+    "coding-intl.dashscope.aliyuncs.com": {
+      "at": "2026-12-15T13:31:41.273Z",
+      "state": "unreachable",
+      "detail": "直连失败(ENOTFOUND)；代理 http://127.0.0.1:10808 也失败(ECONNREFUSED)",
+      "apiBase": "",
+      "listedCount": 0,
+      "missing": [],
+      "missingCount": 0,
+      "unverifiable": false,
+      "candidate": true
     },
     "api-gateway.merge.dev": {
-      "at": "2026-12-01T16:21:40.601Z",
-      "state": "needs_key",
-      "detail": "HTTP 403",
-      "apiBase": "https://api-gateway.merge.dev/v1",
+      "at": "2026-12-15T13:31:41.273Z",
+      "state": "unreachable",
+      "detail": "直连失败(ENOTFOUND)；代理 http://127.0.0.1:10808 也失败(ECONNREFUSED)",
+      "apiBase": "",
       "listedCount": 0,
       "missing": [],
       "missingCount": 0,
@@ -1999,10 +1793,10 @@
       "candidate": true
     },
     "api.kimi.com": {
-      "at": "2026-12-01T16:21:40.601Z",
-      "state": "needs_key",
-      "detail": "HTTP 401",
-      "apiBase": "https://api.kimi.com/coding/v1",
+      "at": "2026-12-15T13:31:41.273Z",
+      "state": "unreachable",
+      "detail": "直连失败(ENOTFOUND)；代理 http://127.0.0.1:10808 也失败(ECONNREFUSED)",
+      "apiBase": "",
       "listedCount": 0,
       "missing": [],
       "missingCount": 0,
@@ -2010,28 +1804,21 @@
       "candidate": true
     },
     "api.orcarouter.ai": {
-      "at": "2026-12-01T16:21:40.601Z",
-      "state": "listed",
-      "detail": "",
-      "apiBase": "https://api.orcarouter.ai/v1",
-      "listedCount": 214,
-      "missing": [
-        "orcarouter/auto"
-      ],
-      "missingCount": 1,
+      "at": "2026-12-15T13:31:41.273Z",
+      "state": "unreachable",
+      "detail": "直连失败(ENOTFOUND)；代理 http://127.0.0.1:10808 也失败(ECONNREFUSED)",
+      "apiBase": "",
+      "listedCount": 0,
+      "missing": [],
+      "missingCount": 0,
       "unverifiable": false,
-      "candidate": true,
-      "anon": {
-        "ok": false,
-        "model": "",
-        "detail": "HTTP 401（连续 3 个模型都要鉴权，判定端点需 Key，停止后续试探）"
-      }
+      "candidate": true
     },
     "api.kimi.ai": {
-      "at": "2026-12-01T16:21:40.601Z",
-      "state": "needs_key",
-      "detail": "HTTP 401",
-      "apiBase": "https://api.kimi.ai/coding/v1",
+      "at": "2026-12-15T13:31:41.273Z",
+      "state": "unreachable",
+      "detail": "直连失败(ENOTFOUND)；代理 http://127.0.0.1:10808 也失败(ECONNREFUSED)",
+      "apiBase": "",
       "listedCount": 0,
       "missing": [],
       "missingCount": 0,
@@ -2039,9 +1826,9 @@
       "candidate": true
     },
     "coding-plan-endpoint.kuaecloud.net": {
-      "at": "2026-12-01T16:21:40.601Z",
-      "state": "no_list",
-      "detail": "HTTP 404",
+      "at": "2026-12-15T13:31:41.273Z",
+      "state": "unreachable",
+      "detail": "直连失败(ENOTFOUND)；代理 http://127.0.0.1:10808 也失败(ECONNREFUSED)",
       "apiBase": "",
       "listedCount": 0,
       "missing": [],
@@ -2050,9 +1837,9 @@
       "candidate": true
     },
     "api.scnet.cn": {
-      "at": "2026-12-01T16:21:40.601Z",
-      "state": "no_list",
-      "detail": "HTTP 404",
+      "at": "2026-12-15T13:31:41.273Z",
+      "state": "unreachable",
+      "detail": "直连失败(ENOTFOUND)；代理 http://127.0.0.1:10808 也失败(ECONNREFUSED)",
       "apiBase": "",
       "listedCount": 0,
       "missing": [],
@@ -2061,9 +1848,9 @@
       "candidate": true
     },
     "opencode.ai": {
-      "at": "2026-12-01T16:21:40.601Z",
-      "state": "no_list",
-      "detail": "HTTP 404",
+      "at": "2026-12-15T13:31:41.273Z",
+      "state": "unreachable",
+      "detail": "直连失败(ENOTFOUND)；代理 http://127.0.0.1:10808 也失败(ECONNREFUSED)",
       "apiBase": "",
       "listedCount": 0,
       "missing": [],
@@ -2072,10 +1859,10 @@
       "candidate": true
     },
     "token-plan-sgp.xiaomimimo.com": {
-      "at": "2026-12-01T16:21:40.601Z",
-      "state": "needs_key",
-      "detail": "HTTP 401",
-      "apiBase": "https://token-plan-sgp.xiaomimimo.com/v1",
+      "at": "2026-12-15T13:31:41.273Z",
+      "state": "unreachable",
+      "detail": "直连失败(ENOTFOUND)；代理 http://127.0.0.1:10808 也失败(ECONNREFUSED)",
+      "apiBase": "",
       "listedCount": 0,
       "missing": [],
       "missingCount": 0,
@@ -2083,10 +1870,10 @@
       "candidate": true
     },
     "ark.cn-beijing.volces.com": {
-      "at": "2026-12-01T16:21:40.601Z",
-      "state": "needs_key",
-      "detail": "HTTP 401",
-      "apiBase": "https://ark.cn-beijing.volces.com/v1",
+      "at": "2026-12-15T13:31:41.273Z",
+      "state": "unreachable",
+      "detail": "直连失败(ENOTFOUND)；代理 http://127.0.0.1:10808 也失败(ECONNREFUSED)",
+      "apiBase": "",
       "listedCount": 0,
       "missing": [],
       "missingCount": 0,
@@ -2105,7 +1892,7 @@
       "candidate": true
     },
     "inference.hetzner.com": {
-      "at": "2026-12-01T16:21:40.601Z",
+      "at": "2026-12-07T17:08:23.256Z",
       "state": "needs_key",
       "detail": "HTTP 401",
       "apiBase": "https://inference.hetzner.com/v1",
@@ -2116,10 +1903,10 @@
       "candidate": true
     },
     "api.lkeap.cloud.tencent.com": {
-      "at": "2026-12-01T16:21:40.601Z",
-      "state": "needs_key",
-      "detail": "HTTP 401",
-      "apiBase": "https://api.lkeap.cloud.tencent.com/v1",
+      "at": "2026-12-15T13:31:41.273Z",
+      "state": "unreachable",
+      "detail": "直连失败(ENOTFOUND)；代理 http://127.0.0.1:10808 也失败(ECONNREFUSED)",
+      "apiBase": "",
       "listedCount": 0,
       "missing": [],
       "missingCount": 0,
@@ -2127,10 +1914,10 @@
       "candidate": true
     },
     "api.nan.builders": {
-      "at": "2026-12-01T16:21:40.601Z",
-      "state": "needs_key",
-      "detail": "HTTP 401",
-      "apiBase": "https://api.nan.builders/v1",
+      "at": "2026-12-15T13:31:41.273Z",
+      "state": "unreachable",
+      "detail": "直连失败(ENOTFOUND)；代理 http://127.0.0.1:10808 也失败(ECONNREFUSED)",
+      "apiBase": "",
       "listedCount": 0,
       "missing": [],
       "missingCount": 0,
@@ -2149,36 +1936,26 @@
       "candidate": true
     },
     "api.meganova.ai": {
-      "at": "2026-12-01T16:21:40.601Z",
-      "state": "listed",
-      "detail": "",
-      "apiBase": "https://api.meganova.ai/v1",
-      "listedCount": 157,
+      "at": "2026-12-15T13:31:41.273Z",
+      "state": "unreachable",
+      "detail": "直连失败(ENOTFOUND)；代理 http://127.0.0.1:10808 也失败(ECONNREFUSED)",
+      "apiBase": "",
+      "listedCount": 0,
       "missing": [],
       "missingCount": 0,
       "unverifiable": false,
-      "candidate": true,
-      "anon": {
-        "ok": false,
-        "model": "",
-        "detail": "HTTP 401（连续 3 个模型都要鉴权，判定端点需 Key，停止后续试探）"
-      }
+      "candidate": true
     },
     "zenmux.ai": {
-      "at": "2026-12-01T16:21:40.601Z",
-      "state": "listed",
-      "detail": "",
-      "apiBase": "https://zenmux.ai/api/v1",
-      "listedCount": 222,
+      "at": "2026-12-15T13:31:41.273Z",
+      "state": "unreachable",
+      "detail": "直连失败(ENOTFOUND)；代理 http://127.0.0.1:10808 也失败(ECONNREFUSED)",
+      "apiBase": "",
+      "listedCount": 0,
       "missing": [],
       "missingCount": 0,
       "unverifiable": false,
-      "candidate": true,
-      "anon": {
-        "ok": false,
-        "model": "",
-        "detail": "HTTP 403（连续 3 个模型都要鉴权，判定端点需 Key，停止后续试探）"
-      }
+      "candidate": true
     },
     "api.jiekou.ai": {
       "at": "2026-10-19T18:38:47.730Z",
@@ -2208,9 +1985,9 @@
       "candidate": true
     },
     "api.edenai.run": {
-      "at": "2026-12-01T16:21:40.601Z",
-      "state": "no_list",
-      "detail": "HTTP 404",
+      "at": "2026-12-15T13:31:41.273Z",
+      "state": "unreachable",
+      "detail": "直连失败(ENOTFOUND)；代理 http://127.0.0.1:10808 也失败(ECONNREFUSED)",
       "apiBase": "",
       "listedCount": 0,
       "missing": [],
@@ -2237,9 +2014,9 @@
       }
     },
     "api.commandcode.ai": {
-      "at": "2026-12-01T16:21:40.601Z",
-      "state": "no_list",
-      "detail": "HTTP 404",
+      "at": "2026-12-15T13:31:41.273Z",
+      "state": "unreachable",
+      "detail": "直连失败(ENOTFOUND)；代理 http://127.0.0.1:10808 也失败(ECONNREFUSED)",
       "apiBase": "",
       "listedCount": 0,
       "missing": [],
@@ -2248,10 +2025,10 @@
       "candidate": true
     },
     "api.reflection.ai": {
-      "at": "2026-12-01T16:21:40.601Z",
-      "state": "needs_key",
-      "detail": "HTTP 403",
-      "apiBase": "https://api.reflection.ai/v1",
+      "at": "2026-12-15T13:31:41.273Z",
+      "state": "unreachable",
+      "detail": "直连失败(ENOTFOUND)；代理 http://127.0.0.1:10808 也失败(ECONNREFUSED)",
+      "apiBase": "",
       "listedCount": 0,
       "missing": [],
       "missingCount": 0,
@@ -2277,34 +2054,24 @@
       }
     },
     "proxy.gonkabroker.com": {
-      "at": "2026-12-01T16:21:40.601Z",
-      "state": "listed",
-      "detail": "",
-      "listedCount": 4,
+      "at": "2026-12-15T13:31:41.273Z",
+      "state": "unreachable",
+      "detail": "直连失败(ENOTFOUND)；代理 http://127.0.0.1:10808 也失败(ECONNREFUSED)",
+      "listedCount": 0,
       "missing": [],
       "missingCount": 0,
-      "unverifiable": false,
-      "anon": {
-        "ok": false,
-        "model": "",
-        "detail": "HTTP 401（连续 3 个模型都要鉴权，判定端点需 Key，停止后续试探）"
-      }
+      "unverifiable": false
     },
     "api.qnaigc.com": {
-      "at": "2026-12-01T16:21:40.601Z",
-      "state": "listed",
-      "detail": "",
-      "apiBase": "https://api.qnaigc.com/v1",
-      "listedCount": 93,
+      "at": "2026-12-15T13:31:41.273Z",
+      "state": "unreachable",
+      "detail": "直连失败(ENOTFOUND)；代理 http://127.0.0.1:10808 也失败(ECONNREFUSED)",
+      "apiBase": "",
+      "listedCount": 0,
       "missing": [],
       "missingCount": 0,
       "unverifiable": false,
-      "candidate": true,
-      "anon": {
-        "ok": false,
-        "model": "",
-        "detail": "HTTP 401（连续 3 个模型都要鉴权，判定端点需 Key，停止后续试探）"
-      }
+      "candidate": true
     },
     "jadai.freesrv.com": {
       "at": "2026-12-01T00:58:05.018Z",
@@ -2318,76 +2085,98 @@
       "candidate": true
     },
     "cheapllm.shop": {
-      "at": "2026-12-01T16:21:40.601Z",
-      "state": "listed",
-      "detail": "",
-      "apiBase": "https://cheapllm.shop/v1",
-      "listedCount": 1,
+      "at": "2026-12-15T13:31:41.273Z",
+      "state": "unreachable",
+      "detail": "直连失败(ENOTFOUND)；代理 http://127.0.0.1:10808 也失败(ECONNREFUSED)",
+      "apiBase": "",
+      "listedCount": 0,
       "missing": [],
       "missingCount": 0,
       "unverifiable": false,
-      "candidate": true,
-      "anon": {
-        "ok": false,
-        "model": "",
-        "detail": "HTTP 401"
-      }
+      "candidate": true
     },
     "api.inferall.ai": {
-      "at": "2026-12-01T16:21:40.601Z",
-      "state": "listed",
-      "detail": "",
-      "apiBase": "https://api.inferall.ai/v1",
-      "listedCount": 79,
+      "at": "2026-12-15T13:31:41.273Z",
+      "state": "unreachable",
+      "detail": "直连失败(ENOTFOUND)；代理 http://127.0.0.1:10808 也失败(ECONNREFUSED)",
+      "apiBase": "",
+      "listedCount": 0,
       "missing": [],
       "missingCount": 0,
       "unverifiable": false,
-      "candidate": true,
-      "anon": {
-        "ok": false,
-        "model": "",
-        "detail": "HTTP 401（连续 3 个模型都要鉴权，判定端点需 Key，停止后续试探）"
-      }
+      "candidate": true
     },
     "obscurify.ai": {
-      "at": "2026-12-01T16:21:40.601Z",
-      "state": "listed",
-      "detail": "",
-      "apiBase": "https://obscurify.ai/v1",
-      "listedCount": 425,
+      "at": "2026-12-15T13:31:41.273Z",
+      "state": "unreachable",
+      "detail": "直连失败(ENOTFOUND)；代理 http://127.0.0.1:10808 也失败(ECONNREFUSED)",
+      "apiBase": "",
+      "listedCount": 0,
       "missing": [],
       "missingCount": 0,
       "unverifiable": false,
-      "candidate": true,
-      "anon": {
-        "ok": false,
-        "model": "",
-        "detail": "HTTP 401（连续 3 个模型都要鉴权，判定端点需 Key，停止后续试探）"
-      }
+      "candidate": true
     },
     "api.concentrate.ai": {
-      "at": "2026-11-27T16:17:10.637Z",
-      "state": "listed",
-      "detail": "",
-      "apiBase": "https://api.concentrate.ai/v1",
-      "listedCount": 206,
-      "missing": [
-        "apodex-1.1-mini"
-      ],
-      "missingCount": 1,
+      "at": "2026-12-15T13:31:41.273Z",
+      "state": "unreachable",
+      "detail": "直连失败(ENOTFOUND)；代理 http://127.0.0.1:10808 也失败(ECONNREFUSED)",
+      "apiBase": "",
+      "listedCount": 0,
+      "missing": [],
+      "missingCount": 0,
       "unverifiable": false,
-      "candidate": true,
-      "anon": {
-        "ok": false,
-        "model": "",
-        "detail": "HTTP 403（连续 3 个模型都要鉴权，判定端点需 Key，停止后续试探）"
-      }
+      "candidate": true
     },
     "inference.baseten.co": {
       "at": "2026-12-01T16:21:40.601Z",
       "state": "needs_key",
       "detail": "HTTP 401",
       "apiBase": "https://inference.baseten.co/v1",
+      "listedCount": 0,
+      "missing": [],
+      "missingCount": 0,
+      "unverifiable": false,
+      "candidate": true
+    },
+    "api.tokenlab.amd.com": {
+      "at": "2026-12-15T13:31:41.273Z",
+      "state": "unreachable",
+      "detail": "直连失败(ENOTFOUND)；代理 http://127.0.0.1:10808 也失败(ECONNREFUSED)",
+      "apiBase": "",
+      "listedCount": 0,
+      "missing": [],
+      "missingCount": 0,
+      "unverifiable": false,
+      "candidate": true
+    },
+    "token-plan.maas.qwencloudapi.com": {
+      "at": "2026-12-15T13:31:41.273Z",
+      "state": "unreachable",
+      "detail": "直连失败(ENOTFOUND)；代理 http://127.0.0.1:10808 也失败(ECONNREFUSED)",
+      "apiBase": "",
+      "listedCount": 0,
+      "missing": [],
+      "missingCount": 0,
+      "unverifiable": false,
+      "candidate": true
+    },
+    "token-plan.maas.qianwenaiapi.com": {
+      "at": "2026-12-15T13:31:41.273Z",
+      "state": "unreachable",
+      "detail": "直连失败(ENOTFOUND)；代理 http://127.0.0.1:10808 也失败(ECONNREFUSED)",
+      "apiBase": "",
+      "listedCount": 0,
+      "missing": [],
+      "missingCount": 0,
+      "unverifiable": false,
+      "candidate": true
+    },
+    "tokenharbor.ai": {
+      "at": "2026-12-15T13:31:41.273Z",
+      "state": "unreachable",
+      "detail": "直连失败(ENOTFOUND)；代理 http://127.0.0.1:10808 也失败(ECONNREFUSED)",
+      "apiBase": "",
       "listedCount": 0,
       "missing": [],
       "missingCount": 0,

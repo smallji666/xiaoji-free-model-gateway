@@ -26,6 +26,7 @@ const TOKEN = 'admin-token-batch4-0123456789'
 
 const GW_A = 8793, UP_A = 8794      // 主沙箱: 上游可达 + token 模式 + 并发 1
 const GW_B = 8795, UP_B = 8796      // 次沙箱: 上游不可达(什么都没监听) + token 模式但没配令牌
+const GW_C = 8834, DEAD_PROXY = 8835 // 代理观测沙箱: proxy 指向死端口, TTL 压到 800ms（端口避开 8797/8798=batch3）
 
 let pass = 0, fail = 0
 const chk = (label, cond, extra) => { if (cond) { pass++; console.log('  PASS  ' + label) } else { fail++; console.log('  FAIL  ' + label + (extra ? ' -> ' + extra : '')) } }
@@ -109,8 +110,11 @@ function makeSandbox(dir, cfgExtra) {
   return dir
 }
 
-const spawnGw = (dir) => {
-  const g = spawn(NODE, ['server.mjs'], { cwd: dir, stdio: ['ignore', 'pipe', 'pipe'] })
+const spawnGw = (dir, env) => {
+  const g = spawn(NODE, ['server.mjs'], {
+    cwd: dir, stdio: ['ignore', 'pipe', 'pipe'],
+    env: env ? Object.assign({}, process.env, env) : process.env,
+  })
   g.stdout.on('data', () => {}); g.stderr.on('data', () => {})
   return g
 }
@@ -149,7 +153,13 @@ const postChat = (base, model, extra, headers) => fetch(base + '/v1/chat/complet
 
   const gwA = spawnGw(dirA)
   const gwB = spawnGw(dirB)
-  if (!await waitPort(GW_A) || !await waitPort(GW_B)) { console.log('沙箱网关未能启动，测试中止'); process.exit(1) }
+  // 沙箱 C：proxy 指向死端口（探活必失败），并把观测 TTL 压到 800ms —— 这样"陈旧观测不再报警"
+  // 能在 1 秒内被验证，而不用真等 5 分钟。生产不设这个环境变量，走默认 5 分钟。
+  const dirC = makeSandbox(path.join(__dirname, 'sb4-c'), {
+    port: GW_C, proxy: `http://127.0.0.1:${DEAD_PROXY}`,
+  })
+  const gwC = spawnGw(dirC, { XIAOJI_PROXY_OBS_TTL_MS: '800' })
+  if (!await waitPort(GW_A) || !await waitPort(GW_B) || !await waitPort(GW_C)) { console.log('沙箱网关未能启动，测试中止'); process.exit(1) }
   await sleep(800)
   const A = `http://127.0.0.1:${GW_A}`, B = `http://127.0.0.1:${GW_B}`
   const TA = { 'x-admin-token': TOKEN }
@@ -252,7 +262,30 @@ const postChat = (base, model, extra, headers) => fetch(base + '/v1/chat/complet
     chk('随后立刻再请求仍然成功（断开没被当成上游失败而冷却整家）', nxt.status === 200, 'HTTP ' + nxt.status)
   }
 
-  gwA.kill(); gwB.kill()
+  // ── 4.6 代理观测的新鲜度（2026-12-08 加）──
+  // 回归防线：浅检以前只看"缓存里 ok===false"，不看这个观测有多旧。仪表盘一关，缓存就冻结，
+  // 于是代理早恢复了还永久报"连不上"（实测 deep=1 显示 2ms 正常、9 家上游全通，浅检仍报错）。
+  // 这里用 800ms 的 TTL 把"新鲜时报 / 过期不报"两种情况都验证到。
+  console.log('\n[4.6] 代理观测新鲜度（陈旧观测不得当作现状）')
+  {
+    const C = `http://127.0.0.1:${GW_C}`
+    const st = await jget(C, '/api/state')          // 触发一次探活（死端口 -> ok:false）
+    chk('/api/state 可读（触发探活）', st.status === 200, 'HTTP ' + st.status)
+    const fresh = await jget(C, '/healthz')
+    chk('新鲜的失败观测会报出来（该报的时候要报）',
+      Array.isArray(fresh.body.issues) && fresh.body.issues.some((s) => /代理/.test(s)),
+      JSON.stringify(fresh.body.issues))
+    chk('文案带"分钟前"，让人能判断这条观测有多旧',
+      fresh.body.issues.some((s) => /分钟前/.test(s)), JSON.stringify(fresh.body.issues))
+    await sleep(1300)                                // 超过 800ms TTL
+    const stale = await jget(C, '/healthz')
+    chk('陈旧观测不再报警（宁可不报，也不报假的）',
+      Array.isArray(stale.body.issues) && !stale.body.issues.some((s) => /代理/.test(s)),
+      JSON.stringify(stale.body.issues))
+    chk('陈旧观测也不改 ok/alive 语义', stale.body.ok === true && stale.body.alive === true, JSON.stringify(stale.body))
+  }
+
+  gwA.kill(); gwB.kill(); gwC.kill()
   for (const s of up) s.close()
   await sleep(500)
   const realAfter = stableConfigView(REAL_CONFIG)
