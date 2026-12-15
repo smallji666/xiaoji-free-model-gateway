@@ -30,7 +30,11 @@ jobs:
           - { os: ubuntu-latest, node: 22 }
           # 跨平台：Windows / macOS 各验一遍（Windows 是本项目的主力平台）
           - { os: windows-latest, node: 22 }
-          - { os: macos-latest, node: 22 }
+          # 2026-12-16：macos-latest 是 ARM64，GitHub 实测常因容量拿不到 runner：
+          # run #29 排队 15 分钟后被取消（注释: "The job was not acquired by Runner ..."、
+          # "jobs targeting macOS arm64 runners may experience longer queue times"），脚本一步没跑。
+          # 换 Intel x64 镜像降低排队失败；本项目是零依赖 Node，架构差异由其它矩阵项覆盖。
+          - { os: macos-15-intel, node: 22 }
     steps:
       - uses: actions/checkout@v4
 
