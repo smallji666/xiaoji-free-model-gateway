@@ -34,7 +34,7 @@
 
 ### Windows · 便携版（不用装 Node，换电脑直接拷）
 
-从 Releases 下载 `xiaoji-free-model-portable-<日期>.zip`，**整个文件夹解压出来**，双击里面的
+从 [Releases](https://github.com/smallji666/xiaoji-free-model-gateway/releases) 下载 `xiaoji-free-model-portable-<日期>.zip`，**整个文件夹解压出来**，双击里面的
 `start.vbs` —— 没有黑框，后台起好网关后自动打开仪表盘。文件夹里已经带了官方 `node.exe`，
 换电脑时把整个文件夹拷过去就能继续用。想看日志/停止就双击 `start.bat` 选菜单。
 
