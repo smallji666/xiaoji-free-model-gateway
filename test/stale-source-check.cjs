@@ -367,6 +367,92 @@ for (const s of WHITELIST_SOURCES) {
       (wl4.degradedSources || []).includes('freellm'), JSON.stringify(wl4.degradedSources))
   }
 
+  // ══ 第五阶段：失败源「未能沿用」诊断 WARN 的误报与真阳性（2026-12-23 加）══
+  // 真实事故：MANUAL_WHITELIST 与 anon 保留名单在归属表(hostSources)之后并入 hosts，它们的
+  // hostSources[h] 是 undefined；旧 WARN 用 contributionHistory × prevWl0.hosts 判定，
+  // 把 modelscope/cloudflare/cerebras 三个本地名单 host 每 30 分钟误报一次「未能沿用」。
+  // 本阶段一次跑齐三种角色：
+  //   ① manual-keep（anon:true，无 hostSources，历史账本含 freellm）→ 留在名单里且**绝不**进 WARN；
+  //   ② real-carry（hostSources 含 freellm）→ 正常沿用回来且不进 WARN；
+  //   ③ shared-drop（hostSources 只有 openrouter，历史账本含 freellm；本轮 freellm 失败 +
+  //      openrouter 成功但不再收录它）→ **必须**报 WARN，且绝不因历史账本复活进 hosts。
+  const patch5 = `
+// [E2E 补丁·第五阶段] freellm 模拟失败；其它真实源只返回 live-only.example.com（去掉 shared-drop）
+for (const s of WHITELIST_SOURCES) {
+  s.fetch = async () => {
+    if (s.id === 'freellm') throw new Error('模拟源拉取失败(第五阶段)')
+    return { date: '${FRESH_DATE}', hosts: { 'live-only.example.com': { source: 'LiveOnly', models: ['lv-1'] } } }
+  }
+}
+
+`
+  const src5 = src.replace(patch, patch5)
+  if (src5 === src) { console.error('第五阶段补丁未生效（锚点变了）'); process.exit(2) }
+  fs.writeFileSync(path.join(SB, 'server.mjs'), src5)
+
+  const seedAt5 = new Date(Date.now() - 1800000).toISOString()
+  fs.writeFileSync(WL, JSON.stringify({
+    list_date: FRESH_DATE, fetched_at: seedAt5,
+    sources: { openrouter: '实时', freellm: FRESH_DATE, modelsdev: FRESH_DATE },
+    hosts: {
+      'real-carry.example.com': { source: 'FreeLLM', models: ['rc-1'], openFree: false, hybrid: false },
+      'shared-drop.example.com': { source: 'Shared', models: ['sd-1'], openFree: false, hybrid: false },
+      'manual-keep.example.com': { source: 'ManualKeep', models: ['mk-1'], openFree: true, hybrid: false, anon: true, anonAt: seedAt5, anonModel: 'mk-1' },
+    },
+    candidates: {},
+    hostSources: { 'real-carry.example.com': ['freellm'], 'shared-drop.example.com': ['openrouter'] },
+    contributionHistory: {
+      'real-carry.example.com': ['freellm'],
+      'shared-drop.example.com': ['freellm', 'openrouter'],
+      'manual-keep.example.com': ['freellm'],
+    },
+    degradedSources: [],
+    sourceFetchedAt: { openrouter: Date.now(), modelsdev: Date.now() },
+  }, null, 2))
+
+  const gw5 = cp.spawn(process.execPath, ['server.mjs'], { cwd: SB, stdio: ['ignore', 'pipe', 'pipe'] })
+  let log5 = ''
+  let gw5Exit = null
+  gw5.stdout.on('data', (d) => { log5 += d })
+  gw5.stderr.on('data', (d) => { log5 += d })
+  gw5.on('exit', (code, sig) => { gw5Exit = { code, sig } })
+  gw5.on('error', (e) => { gw5Exit = { code: -1, sig: String(e && e.message) } })
+  let wl5 = null
+  for (let i = 0; i < 40; i++) {
+    await sleep(500)
+    if (gw5Exit) break
+    try {
+      const j = JSON.parse(fs.readFileSync(WL, 'utf8'))
+      if (j && j.fetched_at !== seedAt5 && String((j.sources || {}).freellm || '').startsWith('失败')) {
+        wl5 = j
+        // WARN 在落盘前打出，但 stderr 管道有缓冲：等到 shared-drop 那行刷出来再杀进程
+        if (/未能沿用/.test(log5)) break
+      }
+    } catch {}
+  }
+  // 额外等一小段确认误报行若存在也已刷出（旧 bug 每轮都会打一条，含 3 个 host 里的全部 missed）
+  await sleep(800)
+  try { gw5.kill() } catch {}
+  if (process.platform === 'win32') {
+    try { cp.execSync('taskkill /PID ' + gw5.pid + ' /F', { stdio: 'ignore' }) } catch {}
+  }
+
+  if (!wl5) {
+    ck('第五阶段(诊断 WARN 正反断言)拿到本轮结果', false, (gw5Exit ? `进程提前退出 code=${gw5Exit.code}` : '超时') + '\n' + log5.slice(-1200))
+  } else {
+    const h5 = Object.keys(wl5.hosts || {})
+    ck('⚠ 误报反断言: anon/本地名单保留的 host 不再触发「未能沿用」WARN',
+      !/未能沿用[^\n]*manual-keep\.example\.com/.test(log5), log5.split('\n').filter((l) => l.includes('未能沿用')).join(' | '))
+    ck('anon 保留名单的 host 本身仍留在 hosts（未被本轮改动误伤）', h5.includes('manual-keep.example.com'), h5.join(','))
+    ck('真正由失败源贡献的 host 正常沿用且不误报',
+      h5.includes('real-carry.example.com') && !/未能沿用[^\n]*real-carry\.example\.com/.test(log5),
+      JSON.stringify({ hosts: h5, missed: log5.split('\n').filter((l) => l.includes('未能沿用')) }))
+    ck('⚠ 真阳性断言: 上轮靠别的源保留、本轮所有源都没给出的 host 仍触发「未能沿用」WARN',
+      /未能沿用[^\n]*shared-drop\.example\.com/.test(log5), log5.slice(-900))
+    ck('⚠ 防扣费反断言: shared-drop 只告警、不凭 contributionHistory 复活进 hosts',
+      !h5.includes('shared-drop.example.com'), h5.join(','))
+  }
+
   console.log(`\n== ${pass} passed, ${fail} failed ==`)
   process.exit(fail ? 1 : 0)
 }

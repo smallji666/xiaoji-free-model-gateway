@@ -17,6 +17,7 @@ const { spawn } = require('node:child_process')
 const fs = require('node:fs')
 const path = require('node:path')
 const http = require('node:http')
+const net = require('node:net')
 
 const NODE = process.execPath
 const HERE = __dirname
@@ -88,6 +89,7 @@ const up = http.createServer((req, res) => {
 })
 
 const procs = []
+let fakeProxySrv = null
 let gwLog = ''
 function launch(args, cwd) {
   const p = spawn(NODE, args, { cwd, stdio: ['ignore', 'pipe', 'pipe'] })
@@ -101,6 +103,7 @@ function cleanup() {
   for (const p of procs) { try { p.kill() } catch {} }
   try { up.closeAllConnections() } catch {}
   try { up.close() } catch {}
+  try { if (fakeProxySrv) fakeProxySrv.close() } catch {}
 }
 process.on('exit', cleanup)
 
@@ -261,6 +264,91 @@ async function main() {
   ok(r6.ms >= 13000, `没有退路时仍等满 15 秒（实得 ${(r6.ms / 1000).toFixed(1)}s）—— 不拿"可能很慢"换"一定失败"`)
   const alWhy = await failReasons('alone-8b')
   ok(alWhy.some((s) => /15s 内未返回响应头/.test(s)), '失败记账里仍是 15 秒（说明收紧只在有退路时生效）', alWhy[0] || '')
+
+  // ══ 四、后台全池体检：失败重扫节流 + 失败原因文案分层（2026-12-23 加）══
+  // 背景：lastSweepAt 只在至少一个模型收到 HTTP 响应时更新（「不谎报成功」红线，不能动），
+  // 于是故障期每次 refreshCatalog 都把整池重新 ping 一遍（线上实测两轮相隔 29 秒）。
+  // 修复：模块级纯内存 _sweepAttemptAt 做 30 分钟最小尝试间隔；节流绝不能改 lastSweepAt。
+  // 这里用三个确定性场景同时验「节流」「文案」「lastSweepAt 红线」，不碰外网：
+  //   swDirect       needs_proxy=false，直连死端口 8830 → 文案应说「直连不通」
+  //   swProxyOpen    走 8829 假代理（TCP 在听但立刻掐 socket）→ 文案应说「代理端口在听但上游全连不上」
+  //   swProxyClosed  走 8830 死代理（端口没人听）→ 文案应说「代理 … 端口连不上」
+  console.log('\n【四】后台体检失败重扫节流与原因文案（不动 lastSweepAt）')
+  const stopGws = async () => {
+    for (const p of procs) { try { p.kill() } catch {} }
+    if (process.platform === 'win32') {
+      for (const p of procs) { try { cp_exec('taskkill /PID ' + p.pid + ' /F') } catch {} }
+    }
+    procs.length = 0
+    await sleep(600)
+  }
+  function cp_exec(cmd) {
+    try { require('node:child_process').execSync(cmd, { stdio: 'ignore' }) } catch {}
+  }
+  const countSweepWarn = (name) => gwLog.split('\n').filter((l) => l.includes(`[sweep] ${name}: 全池体检未生效`)).length
+  const sweepWarnLine = (name) => gwLog.split('\n').find((l) => l.includes(`[sweep] ${name}: 全池体检未生效`)) || ''
+  const triggerRefresh = async () => {
+    await fetch(`http://127.0.0.1:${GW_PORT}/api/catalog?refresh=1`, {
+      method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer ' + GW_KEY }, body: '{}',
+    })
+  }
+
+  await stopGws()
+  gwLog = ''
+  const mkSweepProv = (name, needsProxy, baseUrl) => ({
+    id: name, name, label: name, base_url: baseUrl,
+    api_key: 'sk-x', keys: ['sk-x'], model: 'sw-a', models: ['sw-a', 'sw-b'],
+    needs_proxy: needsProxy, enabled: true, ok: 0, err: 0, cooldownUntil: 0, lastError: '',
+  })
+  const writeSweepCfg = (proxyStr, providers) => writeCfg({
+    port: GW_PORT, proxy: proxyStr, gatewayKey: GW_KEY, maxConcurrent: 0, providers,
+  })
+
+  // 场景 1+2：假代理在 8829 临时监听（故意 TCP 一连上立刻 destroy，模拟「端口在听、隧道被掐」）
+  fakeProxySrv = net.createServer((sock) => { sock.on('error', () => {}); sock.destroy() })
+  await new Promise((r) => fakeProxySrv.listen(DEAD_PORT, '127.0.0.1', r))
+  writeSweepCfg(`http://127.0.0.1:${DEAD_PORT}`, [
+    mkSweepProv('swDirect', false, `http://127.0.0.1:${DEAD_PROXY}/v1`),
+    mkSweepProv('swProxyOpen', true, 'https://api.sw-openproxy.invalid/v1'),
+  ])
+  launch([path.join(SB, 'server.mjs')], SB)
+  await waitFor(async () => (await fetch(`http://127.0.0.1:${GW_PORT}/api/state`)).ok, 20000)
+  const gotFirst = await waitFor(async () => countSweepWarn('swDirect') >= 1 && countSweepWarn('swProxyOpen') >= 1, 25000)
+  ok(gotFirst, '首次体检对两个全网络失败厂商各跑了一轮（首次启动不被节流误伤）', gwLog.slice(-600))
+  const nD1 = countSweepWarn('swDirect'), nP1 = countSweepWarn('swProxyOpen')
+  const lineD = sweepWarnLine('swDirect'), lineP = sweepWarnLine('swProxyOpen')
+  ok(lineD.includes('直连不通') && !lineD.includes('代理未开或断网'), '直连全网络失败文案写明「直连不通」（不再笼统说代理未开）', lineD)
+  ok(lineP.includes('代理端口在听但上游全连不上'), '代理端口在听但隧道失败时文案写明「代理端口在听」', lineP)
+
+  await triggerRefresh()
+  await sleep(4000) // 若不节流，上一轮秒败的 sweep 足够在这 4s 内再打出第 2 条 WARN
+  ok(countSweepWarn('swDirect') === nD1 && countSweepWarn('swProxyOpen') === nP1,
+    '紧接着手动刷新目录：30 分钟内的重复全池体检被纯内存节流拦住（两家 WARN 数均不增加）',
+    `direct ${nD1}→${countSweepWarn('swDirect')}, proxy ${nP1}→${countSweepWarn('swProxyOpen')}`)
+  ok(/距上次体检尝试不足 30 分钟，本轮跳过重扫/.test(gwLog), '日志明确记录了本轮因节流跳过多少家（手动刷新不困惑）')
+  await sleep(700) // 过 saveConfig 300ms 防抖
+  const savedSweep = JSON.parse(fs.readFileSync(CFG, 'utf8')).providers
+  const sdD = savedSweep.find((p) => p.name === 'swDirect') || {}
+  const sdP = savedSweep.find((p) => p.name === 'swProxyOpen') || {}
+  ok(!sdD.lastSweepAt && !sdP.lastSweepAt && (sdD.lastSweep || {}).netErr > 0 && (sdP.lastSweep || {}).netErr > 0,
+    '⚠ 反断言: 节流与文案改动没有污染 lastSweepAt（全网络失败仍不记成功时间，netErr 如实记录）',
+    JSON.stringify({ d: [sdD.lastSweepAt, sdD.lastSweep], p: [sdP.lastSweepAt, sdP.lastSweep] }))
+
+  await stopGws()
+  if (fakeProxySrv) { try { fakeProxySrv.close() } catch {}; fakeProxySrv = null }
+  await sleep(300)
+
+  // 场景 3：代理端口根本没人听（8830 死端口）
+  gwLog = ''
+  writeSweepCfg(`http://127.0.0.1:${DEAD_PROXY}`, [
+    mkSweepProv('swProxyClosed', true, 'https://api.sw-closedproxy.invalid/v1'),
+  ])
+  launch([path.join(SB, 'server.mjs')], SB)
+  await waitFor(async () => (await fetch(`http://127.0.0.1:${GW_PORT}/api/state`)).ok, 20000)
+  await waitFor(async () => countSweepWarn('swProxyClosed') >= 1, 25000)
+  const lineC = sweepWarnLine('swProxyClosed')
+  ok(lineC.includes('端口连不上') && lineC.includes(String(DEAD_PROXY)) && !lineC.includes('代理端口在听'),
+    '代理端口拒连时文案直接点明端口连不上（与「端口在听但出口坏」区分开）', lineC)
 
   if (process.env.DUMP_LOG) console.log('\n===== gwLog =====\n' + gwLog)
   console.log(`\n${fail ? '✗' : '✓'} fail-path-check: ${pass} 通过 / ${fail} 失败`)

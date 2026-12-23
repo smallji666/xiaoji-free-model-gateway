@@ -3,7 +3,30 @@
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 的结构，
 版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
-## [未发布]
+## [1.0.10] - 2026-12-23
+
+### 2026-12-23 后台体检降噪与白名单诊断误报修正
+
+- **后台全池体检增加失败重扫最小间隔（纯内存，不动 `lastSweepAt` 红线）**：原来 `lastSweepAt`
+  只在至少一个模型收到 HTTP 响应时更新（「不谎报成功」设计正确），但目录 30 分钟定时、补扫、
+  白名单同步后都会调 `sweepPool`——故障期上一轮全池 ping 全失败，下一轮隔 29 秒又重扫一遍
+  （实测线上日志 37% 是这条重复 WARN）。现加模块级 `_sweepAttemptAt`（Map 不落盘，默认最小
+  间隔 30 分钟，`XIAOJI_SWEEP_MIN_RETRY_MS` 可覆盖），首次启动照常立即体检，跳过时打一行
+  汇总日志。**`lastSweepAt` 与界面按成功时间算的新鲜度逻辑一字未改。**
+- **体检失败文案按实测分层，不再一律写「代理未开或断网」**：区分「直连不通」「代理端口连不上
+  （代理未开启或已停止）」「代理端口在听但上游全连不上（可能是代理出口节点异常或被上游重置连接）」
+  ——后者复用带 60s 缓存的 `probeProxyAlive()` 区分端口在不在听。深检 `proxy` 对象同时加
+  `scope: "tcp-only"` 字段，明示 `proxy.ok` 只代表 TCP 端口在听（当天代理出口抖动 3 小时里
+  `probeProxy` 一直 1ms 全绿，曾误导排查方向）。
+- **白名单「未能沿用」诊断 WARN 误报修复**：原判据用终身累计的 `contributionHistory` ×
+  `prevWl0.hosts[h]`，而 `hosts` 在归属表之后还并入了 `MANUAL_WHITELIST` 和 anon 免 Key 保留名单
+  （它们的 `hostSources[h]` 是 `undefined`、根本不靠源沿用）→ `api-inference.modelscope.cn` /
+  `api.cloudflare.com` / `api.cerebras.ai` 在 freellm 失败时每 30 分钟被误报一次「未能沿用」。
+  现收窄为「上一轮 `hostSources[h]` 非空（确有源归属）」，本地人工/anon 名单不再误报，
+  跨源真实消失仍会报，且照旧**不凭历史账本复活 host**（只改诊断条件，沿用与防扣费逻辑未动）。
+- **回归与变异验证**：`stale-source-check` 32 → **37** 项（第五阶段 5 条正反断言）、
+  `fail-path-check` 20 → **27** 项（第四部分 7 条）；后者在 `XIAOJI_SWEEP_MIN_RETRY_MS=0` 下
+  变异自检确认恰好 2 条节流断言变红、其余 25 条全绿。文档同步更新。
 
 ### 2026-12-15 第二轮：全面复查后的修复
 
@@ -20,8 +43,9 @@
 - **仪表盘 Key 注入改为安全转义**（`window.__GK__=__GATEWAY_KEY_JSON__` + `jsStrForHtml`）：
   `JSON.stringify` + `< > &` 与 U+2028/2029 转义，自定义 gatewayKey 含引号或 `</script>` 也不会破坏页面；
   `batch1` 断言同步更新。
-- **白名单失败源沿用增加诊断**：失败源在 `contributionHistory` 里曾贡献、但不在上一轮 `hostSources`
-  里而未能沿用的 host 会打 WARN（只告警、不改变沿用结果 —— 守「不复活可能已被源明确移除的 host」红线）。
+- **白名单失败源沿用增加诊断**：失败源在 `contributionHistory` 里曾贡献、且上一轮 `hosts` 里仍在、
+  但本轮未能沿用的源归属 host 打 WARN（只告警、不改变沿用结果 —— 守「不复活可能已被源明确移除的
+  host」红线）。判据在 1.0.10 进一步收窄为「上一轮 `hostSources[h]` 非空」以排除人工/anon 名单误报。
 - **catalog 补扫 ERROR 去重**：同一批持续失败只在状态变化时打一次 ERROR（原来代理断线期间每小时刷一条）。
 - **测试端口冲突修复**：batch4(C) 的代理观测沙箱 8834/8835 与 review-check 撞车，改到 8836/8837
   并登记进 `run-all.cjs` 端口表与 `docs/testing.md`。

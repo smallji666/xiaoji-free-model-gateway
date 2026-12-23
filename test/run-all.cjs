@@ -40,7 +40,7 @@
  *   8819 gw / 8820 up   ctx-compact-check
  *   8823 gw / 8824 up   coalesce-retry-check
  *   8825 gw / 8826 up   fail-scope-check
- *   8827 gw / 8828 up   fail-path-check（8829/8830 是它**故意不监听**的死端口）
+ *   8827 gw / 8828 up   fail-path-check（8830 始终不监听；8829 前三部分不监听、第四部分临时做假代理）
  *   8831 gw / 8832 up   key-rotate-check
  *   8833 gw             wl-freshness-check（无假上游，全靠桩源）
  *   8834 gw / 8835 up   review-check（拉黑复审正文证据）

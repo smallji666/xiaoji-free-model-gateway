@@ -1412,18 +1412,25 @@ async function syncUpstreamWhitelist(opts) {
         degradedSources.push(s.id)
       }
     }
-    // ── 诊断: 失败源"曾贡献、但本轮没沿用回来"的 host（2026-12-15 加）──
+    // ── 诊断: 失败源"上轮确有源归属、但本轮没沿用回来"的 host（2026-12-15 加；2026-12-23 修误报）──
     // 失败沿用只查上一轮 hostSources。若某轮成功重建时该源没给出某个 host（上游改版/临时漏解析），
     // hostSources 里的归属会随之消失；之后该源再失败就沿用不回来，而且**完全静默**
     // （实测 12-15 代理断开期间 open.bigmodel.cn / apihub.agnes-ai.com 就这样丢过一轮）。
     // 这里只打 WARN、不改变沿用结果 —— 防扣费红线：不能凭历史归属复活可能已被该源明确移除的 host。
+    // ⚠ 2026-12-23 修误报：原判据只看终身累计的 contributionHistory × prevWl0.hosts[h]。
+    //   而 `hosts` 是在 mergedSrc 之后还并入了 MANUAL_WHITELIST 与 anon 免 Key 保留名单
+    //   （这两类 host 的 hostSources[h] 是 undefined，本来就不靠源沿用），导致 modelscope /
+    //   cloudflare / cerebras 三个本地覆盖 host 在源失败时每 30 分钟误报一次「未能沿用」。
+    //   收窄为「上一轮确有源归属(prevHostSrc[h] 非空)」：纯本地人工/anon 名单不再误报，
+    //   而"上一轮靠别的源在名单里、本轮该源失败且别的源也去掉它"的真实消失仍会报。
     const prevContrib = (prevWl0 && prevWl0.contributionHistory) || {}
     for (const s of failedSrc) {
       const missed = Object.keys(prevContrib).filter((h) =>
         Array.isArray(prevContrib[h]) && prevContrib[h].includes(s.id) &&
+        Array.isArray(prevHostSrc[h]) && prevHostSrc[h].length > 0 &&
         prevWl0 && prevWl0.hosts && prevWl0.hosts[h] && !merged[h])
       if (missed.length) {
-        console.warn(`[whitelist] 源 ${s.id} 本轮拉取失败；它曾贡献过 ${missed.length} 家厂商但不在上一轮归属表里，未能沿用（可能已被该源上轮移除，或归属丢失）: ${missed.slice(0, 6).join(',')}${missed.length > 6 ? '…' : ''}`)
+        console.warn(`[whitelist] 源 ${s.id} 本轮拉取失败；它曾贡献过 ${missed.length} 家厂商，上一轮仍有源归属但本轮未能沿用、其它源也未补上（可能已被上游移除，或归属丢失）: ${missed.slice(0, 6).join(',')}${missed.length > 6 ? '…' : ''}`)
       }
     }
 
@@ -2516,8 +2523,20 @@ async function reviewBlocked(changes, at) {
 //   才写入。若阈值正好 6h, 下次刷新时实际间隔只有 6h 减去体检耗时(如 6h-30s) -> 判定未到期而跳过,
 //   体检会退化成 12h 一次。留 1 小时余量, 保证每个 6h 周期都真正体检。
 const SWEEP_INTERVAL_H = 5
+// 纯内存的「上次尝试体检时刻」（按 provider id 记，绝不写进 p 落盘，也不碰 lastSweepAt）。
+// 起因（2026-12-23 实测）：lastSweepAt 只在至少一个模型收到 HTTP 响应时才更新（「不谎报成功」红线，
+// 保持不变）；但 refreshCatalog 在 30m 定时、目录补扫、白名单同步完成后都会调 sweepPool，于是
+// 代理/网络故障期间上一轮全池 ping 全失败、下一轮隔 29 秒又把同一批模型全 ping 一遍（当天日志 37% 是这条 WARN）。
+// 这里只给「距上次尝试不足最小间隔」的厂商跳过本轮：首次启动 Map 为空照常立即体检；
+// 可用 XIAOJI_SWEEP_MIN_RETRY_MS 覆盖（测试用），默认 30 分钟。
+const SWEEP_MIN_RETRY_MS = process.env.XIAOJI_SWEEP_MIN_RETRY_MS !== undefined
+  && Number(process.env.XIAOJI_SWEEP_MIN_RETRY_MS) >= 0
+  ? Number(process.env.XIAOJI_SWEEP_MIN_RETRY_MS)
+  : 30 * 60 * 1000
+const _sweepAttemptAt = new Map()
 async function sweepPool(changes, at) {
   const tasks = []
+  let skippedByRetry = 0
   for (const p of CFG.providers) {
     if (p.enabled === false) continue
     const models = providerModels(p)
@@ -2525,6 +2544,9 @@ async function sweepPool(changes, at) {
     if (p.lastSweepAt && Date.now() - new Date(p.lastSweepAt).getTime() < SWEEP_INTERVAL_H * 3600000) continue
     const keys = providerKeys(p)
     if (!keys.length) continue
+    const lastAttempt = _sweepAttemptAt.get(p.id) || 0
+    if (SWEEP_MIN_RETRY_MS > 0 && Date.now() - lastAttempt < SWEEP_MIN_RETRY_MS) { skippedByRetry++; continue }
+    _sweepAttemptAt.set(p.id, Date.now())
     tasks.push((async () => {
       // 分别统计三类结果。为什么必须分开记: 见下面 lastSweepAt 的写入条件。
       // ── 第一阶段: 只探活收集, 不落判 ──
@@ -2580,10 +2602,22 @@ async function sweepPool(changes, at) {
         p.lastSweepAt = nowIso
         console.log(`[sweep] ${p.name}: 全池体检完成 (${stat.total} 个模型: 正常 ${stat.ok} / 上游报错 ${stat.httpFail} / 网络失败 ${stat.netErr})`)
       } else {
-        console.warn(`[sweep] ${p.name}: 全池体检未生效 —— ${stat.total} 个模型全部网络失败(代理未开或断网), 本轮不记为已完成, 下个周期重扫`)
+        // 文案按实测分层（2026-12-23）：probeProxyAlive 只证明 TCP 端口在听，不能据此说「代理未开」——
+        // 当天代理端口全程在听、出口节点在抖，旧文案却每次都写「代理未开或断网」。
+        let why = '直连不通(检查本机网络/DNS/防火墙)'
+        if (p.needs_proxy && CFG.proxy) {
+          const pr = await probeProxyAlive().catch(() => null)
+          why = pr && pr.ok === false
+            ? `代理 ${pr.addr || CFG.proxy} 端口连不上(代理未开启或已停止)`
+            : '代理端口在听但上游全连不上(可能是代理出口节点异常或被上游重置连接)'
+        }
+        console.warn(`[sweep] ${p.name}: 全池体检未生效 —— ${stat.total} 个模型全部网络失败(${why}), 本轮不记为已完成, 下个周期重扫`)
       }
       saveConfig()
     })())
+  }
+  if (skippedByRetry) {
+    console.log(`[sweep] ${skippedByRetry} 家距上次体检尝试不足 ${Math.round(SWEEP_MIN_RETRY_MS / 60000)} 分钟，本轮跳过重扫（界面仍按上次成功体检时间显示新鲜度）`)
   }
   if (tasks.length) await Promise.all(tasks)
 }
@@ -7793,7 +7827,9 @@ function probeProxy(proxyUrl) {
       if (done) return
       done = true
       try { sock.destroy() } catch {}
-      resolve({ configured: true, host: u.hostname, port, ok, ms: Date.now() - t0, error })
+      // scope: 'tcp-only' 明示这里只证明本地代理端口在听，不代表出口节点能连上上游
+      // （2026-12-23 实测：代理节点抖动 3h 期间这里一直 ok:true/ms:1，而 4 家上游 ECONNRESET）。
+      resolve({ configured: true, host: u.hostname, port, ok, ms: Date.now() - t0, error, scope: 'tcp-only' })
     }
     sock.setTimeout(2500)
     sock.once('connect', () => fin(true))
