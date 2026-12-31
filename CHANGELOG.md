@@ -3,6 +3,34 @@
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 的结构，
 版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [1.0.11] - 2026-12-31
+
+### 2026-12-31 数据源改版修复与解析骤降保护
+
+- **freellm 白名单源解析适配上游 12-24 改版**（`server.mjs` 新增纯函数 `parseFreellmReadme`）：
+  上游 README 把旧区块 `BEGIN_QUICK_REF` / `BEGIN_PERMANENT_FREE` / `BEGIN_BEST_MODELS` 全部删掉，
+  换成 `BEGIN_PROVIDER_DIRECTORY` / `BEGIN_TOP_MODELS` / `BEGIN_PROVIDER_DETAILS`（每家一段：
+  `Base URL` 或 CN/Global 双 URL + `Model ID | … | Rate Limit` 表）→ 旧解析自 12-24 14:16 起连续
+  66 次「未筛出任何免费厂商」，白名单 24→22 家（智谱 `open.bigmodel.cn`、`apihub.agnes-ai.com` 掉出），
+  `free-eval` 智谱样本 3 条变红。现按新结构解析，**免费判据原样保留**（计费口径 credit/dynamic/tiered/
+  paid/see provider 一律不收、只收写明具体免费速率的条目、截断/退役 id 与本地 host 不收）。
+  实测重启后同步恢复 **24 家**、`freellm` 源日期 `2026-12-31`、智谱回归、`free-eval` 回到 19/19=100%。
+- **`ollama.com` 转人工白名单接手**：新版 README 不再列 Ollama Cloud（只在页脚当离线推理广告出现），
+  它此前由 freellm 贡献。按 gemini / siliconflow 的同一套先例并入 `MANUAL_WHITELIST`（`minimax-m3`，
+  封闭名单），保住名单不缩水、不扩大范围。
+- **源解析结果骤降保护**（`isSourceCollapse`）：上轮该源贡献 ≥4 家、本轮解析不足一半 → 按拉取失败走
+  「沿用上一轮贡献」，避免上游改版后「只解析出 1~2 家」时被当成成功重建而静默清空名单；
+  上一轮 `perSource` 已带「解析骤降」标记时放行 → 连续两轮骤降即接受新结果（真收缩会自愈，
+  不会把过期免费证据永久钉住）。`wl-freshness-check` 新增 3 条纯函数断言（39→48 项）。
+- **商汤公告页巡检失效显式化**：实测 `sensenova.cn/token-plan` 已改为 Next.js 客户端渲染，静态 HTML
+  只剩「套餐加载中…」（价格改由 `/commerce/catalog/packages` 下发，实测返回 `items: []`），整页正则
+  再也匹配不到标记 → 巡检连续记 health 异常（仪表盘可见）并按「沿用上次判定」运行。修正 page 模式的
+  告警文案（不再误报成「未匹配到任何关注模型」，改为「未匹配到免费/收费标记，页面可能已改为前端渲染」）；
+  `promo-page-check` 按文件头既有约定把「抓到但判不准」归为 SKIP（`paid` 仍判 FAIL），不再把页面改版
+  当失败；`PROMO_WATCH` 注释记录现状与复活条件（页面改回静态渲染即自动恢复）。
+- **回归**：`wl-freshness-check` 39 → 48 项全绿、`stale-source-check` 37 项、`promo-page-check` 10/10、
+  `free-eval` 35 通过 / 0 失败（19/19 = 100%）；全量 `npm test` 见下。
+
 ## [1.0.10] - 2026-12-23
 
 ### 2026-12-23 后台体检降噪与白名单诊断误报修正

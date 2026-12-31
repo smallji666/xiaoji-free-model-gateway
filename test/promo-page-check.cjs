@@ -45,11 +45,18 @@ t('页面改版判不准 -> null', judge('欢迎使用 SenseNova 大模型平台
 t('空白页 -> null', judge(''), null)
 
 // ── 场景 4: 真实抓取 ──
+// ⚠ 2026-12-31: 实测该页已改为 Next.js 客户端渲染, 静态正文只剩"套餐加载中..."(价格由
+//   /commerce/catalog/packages 下发, 返回空)。所以"抓到但判不准(null)"属于**页面改版**,
+//   按文件头注释的约定只打 SKIP、不算失败 —— 但必须区分于"活动真结束了(paid)"(那是 FAIL,
+//   因为该更新 PROMO 状态了), 也不能把 null 当 free 放行。
 ;(async () => {
   try {
     const r = await fetch('https://www.sensenova.cn/token-plan', { headers: { 'user-agent': 'Mozilla/5.0 (compatible; XiaoJiFreeModel/1.0)' } })
     const full = stripTags(await r.text())
-    t('线上真页面抓取 -> free', judge(full), 'free')
+    const got = judge(full)
+    if (got === 'free') t('线上真页面抓取 -> free', got, 'free')
+    else if (got === 'paid') t('线上真页面已变成 paid（限时活动疑似结束，需更新 PROMO/PROMO_WATCH）', got, 'free')
+    else console.log('SKIP  线上页面已无法静态判定（页面改版/前端渲染），价格标记命中: (无)')
     console.log('   价格标记命中:', (full.match(/¥\s*\d+\s*\/\s*月/g) || []).join(' | ') || '(无)')
   } catch (e) {
     console.log('SKIP  线上抓取失败:', e.message)

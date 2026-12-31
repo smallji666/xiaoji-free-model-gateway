@@ -370,54 +370,28 @@ const WHITELIST_SOURCES = [
       if (r.status === 304) return { notModified: true, cond: { etag: (cond && cond.etag) || r.headers['etag'] || '' } }
       if (r.status !== 200) throw new Error(`HTTP ${r.status}`)
       const md = r.text
-      const sec = (n) => { const m = md.match(new RegExp(`<!-- BEGIN_${n} -->([\\s\\S]*?)<!-- END_${n} -->`)); return m ? m[1] : '' }
-      const rows = (b) => b.split('\n').map((l) => l.trim()).filter((l) => l.startsWith('|'))
-        .map((l) => l.split('|').map((c) => c.trim())).filter((c) => c.length > 3)
-      // 厂商 -> base URL(只有写了接入点才能进白名单, 光有个名字没用)
-      const baseOf = {}
-      for (const c of rows(sec('QUICK_REF'))) {
-        const bu = (c[2] || '').match(/`([^`]+)`/)
-        if (c[1] && bu) baseOf[c[1]] = bu[1]
-      }
-      // 厂商 -> 免费模型数(只当"有没有免费档"的闸门, 具体模型名走 BEST_MODELS)
-      const freeCnt = {}
-      for (const c of rows(sec('PERMANENT_FREE'))) {
-        const n = parseInt(c[2], 10)
-        if (c[1] && !isNaN(n)) freeCnt[c[1]] = n
-      }
-      // 厂商 -> 实测过的真实模型 ID(带速率列, 用来剔掉计费条目)
-      const modelsOf = {}
-      let lastProv = ''
-      for (const c of rows(sec('BEST_MODELS'))) {
-        if (c[1]) lastProv = c[1]
-        const prov = lastProv
-        const id = (c[3] || '').match(/`([^`]+)`/)
-        if (!prov || !id) continue
-        if (FREELLM_TRUNCATED_RE.test(id[1])) continue       // 上游把长 id 截成 "xx.." -> 请求必 404
-        if (FREELLM_STATUS_ID_RE.test(id[1])) continue       // "已弃用/退役公告"是状态标记, 不是模型名
-        const rate = c[5] || ''
-        if (FREELLM_PAID_RATE_RE.test(rate)) continue      // 计费口径(credit-based/dynamic/tiered)一律不收
-        if (!FREELLM_RATE_OK_RE.test(rate)) continue       // 没写具体免费速率 = 信息不足, 不收
-        ;(modelsOf[prov] = modelsOf[prov] || []).push(normId(id[1]))
-      }
-      const hosts = {}
-      for (const [prov, cnt] of Object.entries(freeCnt)) {
-        if (!cnt) continue
-        const bu = baseOf[prov]
-        if (!bu) continue                                   // 没接入点(如 Cline)跳过
-        const ids = (modelsOf[prov] || []).filter(Boolean)
-        if (!ids.length) continue                           // 免费档没被速率证据坐实 -> 不进名单
-        let host; try { host = new URL(bu).hostname } catch { continue }
-        if (!host || !host.includes('.') || LOCAL_HOST_RE.test(host)) continue
-        hosts[host] = { source: prov, models: ids }
-      }
+      // 2026-12-24 上游 README 改版：旧区块 BEGIN_QUICK_REF / BEGIN_PERMANENT_FREE / BEGIN_BEST_MODELS
+      // 全部消失（实测 12-24 14:16 起连续 66 次「未筛出任何免费厂商」，白名单 24→22 家、智谱掉出）。
+      // 新结构是 BEGIN_PROVIDER_DIRECTORY / BEGIN_TOP_MODELS / BEGIN_PROVIDER_DETAILS，解析在下面的
+      // 纯函数 parseFreellmReadme（自包含，wl-freshness-check 会从源码提取做离线回归）。
+      const hosts = parseFreellmReadme(md)
       if (!Object.keys(hosts).length) throw new Error('未筛出任何免费厂商')
-      // 取 README 里自动写的刷新日期当清单版本。2026-12-15：上游改版后日期被包进 HTML 注释并换行，
-      // 旧正则只认同一行 → date 变空串（详见 parseFreellmDate 注释）。
+      // 取 README 里自动写的刷新日期当清单版本。parseFreellmDate 已兼容 2026-12 的注释+换行格式。
       return { date: parseFreellmDate(md), cond: { etag: r.headers.etag || '' }, hash: textHash(r.text), hosts }
     },
   },
 ]
+
+// 源解析结果骤降判据（2026-12-31 加，纯函数：wl-freshness-check 提取做回归）。
+// 背景：2026-12-24 freellm 上游改版时，旧解析是「抛错(0 家)」→ 走了失败沿用，名单才没被清空；
+// 但若改版后只解析出 1~2 家（不抛错），本轮就会被当成「成功重建」，把该源贡献的 10 家砍掉且
+// 不触发 degradedSources —— 这类「静默缩水」没有任何防线。判据：上轮该源贡献 >= 4 家、本轮
+// 不足上轮一半 → 视为解析异常（按拉取失败走沿用）。保守方向：误判只会沿用上一轮，不扩大免费范围。
+// 自愈：调用处看到上轮 perSource 已带「解析骤降」标记时不再拦截 → 连续两轮骤降就接受新结果，
+// 不会把真正收缩（厂商集体转收费）的旧免费证据永久钉在名单里。
+function isSourceCollapse(curCount, prevCount) {
+  return prevCount >= 4 && curCount < prevCount / 2
+}
 
 // freellm.net 的清单仓库(开源, 每日自动刷新)
 const FREELLM_URL = 'https://raw.githubusercontent.com/open-free-llm-api/awesome-freellm-apis/main/README.md'
@@ -439,21 +413,68 @@ function parseFreellmDate(md) {
   for (const re of pats) { const m = s.match(re); if (m) return m[1] }
   return ''
 }
-// 计费口径: 出现这些词说明它只是"列在目录里", 不是免费档。
-// ⚠ 写成裸 `credit` 而非 `credit[- ]based`: 实测 xAI 的 grok-2 速率列是 "$25/month free credits"
-//   —— 每月赠送额度不是免费档, 但字符串里有 "free" 会被下面的 OK 正则放行(2026-09-19 真漏过)。
-// ⚠ 反过来这里**不能**写裸 `tier`: OpenRouter 的 "200 req/day (free tier)" 是真免费档, 会被误杀。
-const FREELLM_PAID_RATE_RE = /(credit|dynamic|tiered|paid|top-?up|purchase|billing|see provider)/i
-// 免费速率证据: 必须写明具体限额(RPM/RPD/每天/每小时)或明说 free/anonymous/fair-use/limit
-const FREELLM_RATE_OK_RE = /(\d.*(rpm|rpd|req|request|day|hour|hr|min|week|token)|free|anonymous|anon|fair[- ]use|limit)/i
-// 上游 README 2026-10-25 起给表格做了"移动端加固", 副作用是**长模型 id 被截断成 `xxx-re..`**
-// (实测 nvidia/nemotron-3-nano-omni-30b-a3b-re..)。这种 id 拿去请求必然 404: 白烧一次回退,
-// 还会以"白名单里的模型"身份出现在面板上 —— 名字本身就是错的。宁可漏收, 也不收确定用不了的名字。
-// ⚠ 截断的是**上游原文**, 不是我们打印时截的; 想补全只能靠 href 里的 slug 反推(不可靠), 所以直接丢。
-const FREELLM_TRUNCATED_RE = /\.\.$/
-// 上游把"退役/弃用"直接写进 id(glm-4-5-flash-retirement-announced、zai-glm-4-7-deprecated-aug-2026)
-// —— 那是状态标记, 不是能调用的模型名。与 RETIRED_RE(运行时错误识别)是同一件事的两个时刻。
-const FREELLM_STATUS_ID_RE = /(deprecated|retirement|retired|sunset|shutdown|decommission)/i
+// ── freellm 新版 README 解析（2026-12-31 适配上游 12-24 改版）──
+// 旧区块 BEGIN_QUICK_REF / BEGIN_PERMANENT_FREE / BEGIN_BEST_MODELS 已全部消失（实测 12-24 14:16 起
+// 连续 66 次「未筛出任何免费厂商」、白名单 24→22 家、智谱掉出、free-eval 智谱样本变红）。
+// 新结构（BEGIN_PROVIDER_DETAILS）：每家一个 `<a id="...">` 段，段内 `Base URL: \`...\``（或
+// `- **CN:** \`...\`` 多地区 URL），随后一张 `| Model ID | Context | Max Output | Modality | Rate Limit |`
+// 表，模型 id 在 <code> 里、速率证据在最后一列（每家常只列前 5 个模型）。
+//
+// 免费判据**沿用旧口径**（宁可漏判不可错判），并原样搬进函数内（extractFn 提取后没有外部作用域）：
+//   · 计费口径（credit/dynamic/tiered/paid/see provider…）一律不收 —— 实测 agnes 的 `Dynamic (30 RPM)`、
+//     amd 的 `1 credit/day` 就靠它挡；⚠ 不能写裸 `tier`（OpenRouter 的 "free tier" 会误杀）。
+//   · 只收写明具体免费速率（RPM/RPD/req/day/hour/token…）或明说 free/anonymous/fair-use/limit 的条目；
+//     `-` / `Not published` / `Varies by model and account` 一律不收。
+//   · 截断 id（`xxx..`，上游移动端加固的副作用，请求必 404）与状态标记 id（deprecated/retired…）不收；
+//     本地/内网 host 不收（与 LOCAL_HOST_RE 同一张表）。
+// ⚠ 纯函数、自包含：wl-freshness-check 会从源码提取它做离线回归（改签名/缩进时同步改测试）。
+function parseFreellmReadme(md) {
+  const s = String(md || '')
+  const sec = (n) => { const m = s.match(new RegExp('<!-- BEGIN_' + n + ' -->([\\s\\S]*?)<!-- END_' + n + ' -->')); return m ? m[1] : '' }
+  const PAID_RE = /(credit|dynamic|tiered|paid|top-?up|purchase|billing|see provider)/i
+  const OK_RE = /(\d.*(rpm|rpd|req|request|day|hour|hr|min|week|token)|free|anonymous|anon|fair[- ]use|limit)/i
+  const TRUNC_RE = /\.\.$/
+  const STATUS_RE = /(deprecated|retirement|retired|sunset|shutdown|decommission)/i
+  const LOCAL_RE = /^(localhost|127\.|0\.|10\.|192\.168\.|169\.254\.|172\.(1[6-9]|2\d|3[01])\.|\[::1\]|::1)/i
+  const details = sec('PROVIDER_DETAILS')
+  if (!details) throw new Error('README 缺少 PROVIDER_DETAILS 区块（上游结构又变了？）')
+  const hosts = {}
+  for (const part of details.split(/<a id="/).slice(1)) {
+    const head = (part.split('\n').find((l) => l.startsWith('###')) || '')
+    const names = [...head.matchAll(/<a [^>]*>([^<]+)<\/a>/g)]
+    const prov = names.length ? names[names.length - 1][1].trim() : ''
+    if (!prov) continue
+    const urls = []
+    const bm = part.match(/Base URL:\s*`([^`]+)`/i)
+    if (bm) urls.push(bm[1])
+    for (const m of part.matchAll(/^\s*[-*]\s*\*\*[^*]+\*\*:?\s*`([^`]+)`/gm)) urls.push(m[1])
+    if (!urls.length) continue
+    const ids = []
+    for (const line of part.split('\n')) {
+      if (!line.startsWith('|')) continue
+      if (/^\|\s*:?-/.test(line)) continue
+      const cells = line.split('|').map((c) => c.trim()).filter((c) => c.length > 0)
+      if (cells.length < 3 || /^Model ID$/i.test(cells[0])) continue
+      const cm = cells[0].match(/<code>([^<]+)<\/code>/) || cells[0].match(/`([^`]+)`/)
+      if (!cm) continue
+      const id = String(cm[1]).replace(/^models\//, '').trim()
+      if (!id) continue
+      const rate = cells[cells.length - 1].replace(/&#\d+;/g, ' ')
+      if (TRUNC_RE.test(id) || STATUS_RE.test(id)) continue
+      if (PAID_RE.test(rate) || !OK_RE.test(rate)) continue
+      if (!ids.includes(id)) ids.push(id)
+    }
+    if (!ids.length) continue
+    for (const u of urls) {
+      let host
+      try { host = new URL(u).hostname } catch { continue }
+      if (!host || !host.includes('.') || LOCAL_RE.test(host)) continue
+      if (!hosts[host]) hosts[host] = { source: prov, models: [] }
+      for (const id of ids) if (!hosts[host].models.includes(id)) hosts[host].models.push(id)
+    }
+  }
+  return hosts
+}
 
 // 本地/内网/回环地址 —— 任何上游清单源给的 host 命中这些一律丢弃, 不能进白名单。
 const LOCAL_HOST_RE = /^(localhost|127\.|0\.|10\.|192\.168\.|169\.254\.|172\.(1[6-9]|2\d|3[01])\.|\[::1\]|::1)/i
@@ -543,6 +564,11 @@ const MANUAL_WHITELIST = {
   // ⚠ hybrid 必须显式写: 组装处 `hosts[h] = { models:[], hybrid:false, ...v }` 靠 v 覆盖,
   //   不写就会被默认 false 抹掉, gemini 的 preview 新模型会失去名字规则兜底。
   'generativelanguage.googleapis.com': { source: 'Google Gemini', models: ['gemini-3.6-flash'], openFree: false, hybrid: true },
+  // 2026-12-31: 上游 freellm 12-24 改版后新版 README 不再列 Ollama Cloud（20 家目录里没有它，只在页脚
+  // 当"离线本地推理"广告出现），而它此前一直由 freellm 贡献（models 只有 1 个 minimax-m3）。
+  // 按 2026-11-07 gemini / siliconflow 的同一套先例接手：不扩范围、只保住名单不缩水，模型取自
+  // 改版前白名单里的实际观测值，仍走封闭名单 —— 白名单只决定"视野"，真免费仍由全池实测把守。
+  'ollama.com': { source: 'Ollama Cloud', models: ['minimax-m3'], openFree: false },
   'api.siliconflow.cn': { source: 'SiliconFlow', models: ['Qwen/Qwen3-8B', 'deepseek-ai-deepseek-r1-distill-qwen-7b'], openFree: false },
 }
 
@@ -1330,6 +1356,8 @@ async function syncUpstreamWhitelist(opts) {
     for (const p of CFG.providers || []) {
       try { const h = new URL(normalizeBaseUrl(p.base_url)).hostname; if (h) guardedHosts.add(h) } catch {}
     }
+    // 上一轮各源的 host 归属（失败沿用与骤降保护都要用，所以提到循环前）
+    const prevHostSrc = (prevWl0 && prevWl0.hostSources) || {}
     for (let i = 0; i < activeSources.length; i++) {
       const s = activeSources[i]
       const res = results[i]
@@ -1351,6 +1379,17 @@ async function syncUpstreamWhitelist(opts) {
         perSource[s.id] = `${_sd} ⚠停更${_ageDays}天, 已忽略`
         console.warn(`[whitelist] 源 ${s.id}(${s.name}) 清单日期 ${_sd} 已停更 ${_ageDays} 天(>${SOURCE_STALE_DAYS}), 本轮不参与合并`)
         staleSrc.push(s.id)
+        continue
+      }
+      // ── 解析结果骤降保护（2026-12-31 加，见 isSourceCollapse 注释）──
+      // 只对非实时、非发现源生效；上轮 perSource 已带「解析骤降」标记时放行（连续两轮骤降 = 接受新结果，自愈）。
+      const _curN = Object.keys(res.value.hosts || {}).length
+      const _prevN = Object.keys(prevHostSrc).filter((h) => Array.isArray(prevHostSrc[h]) && prevHostSrc[h].includes(s.id)).length
+      const _prevCollapsed = String(((prevWl0 && prevWl0.sources) || {})[s.id] || '').includes('解析骤降')
+      if (!res.value.live && !res.value.discovery && !_prevCollapsed && isSourceCollapse(_curN, _prevN)) {
+        perSource[s.id] = `失败:解析结果骤降(本轮 ${_curN} 家 / 上轮 ${_prevN} 家)`
+        console.warn(`[whitelist] 源 ${s.id}(${s.name}) 解析结果骤降(本轮 ${_curN} 家 / 上轮 ${_prevN} 家)，疑似上游改版 → 本轮按拉取失败处理、沿用上一轮贡献`)
+        failedSrc.push(s)
         continue
       }
       for (const [host, info] of Object.entries(res.value.hosts || {})) {
@@ -1390,7 +1429,6 @@ async function syncUpstreamWhitelist(opts) {
     //   **残缺名单**当成"最新"永久钉死（与 1.2.8 修掉的 bug 同族）。
     //   防扣费红线不变：熔断源仍然**不沿用旧数据**，这里只是让"名单缺了一块"被记住。
     for (const id of staleSrc) degradedSources.push(id)
-    const prevHostSrc = (prevWl0 && prevWl0.hostSources) || {}
     for (const s of failedSrc) {
       let n = 0
       for (const [host, srcs] of Object.entries(prevHostSrc)) {
@@ -1715,6 +1753,10 @@ const PROMO_WATCH = [
     // 实测该页(2026-09-17)原文: "订阅方案 公测期完全免费开放，付费档位即将上线
     //   Free · 公测 限时放量 ¥ 0 /月 立即开始 60,000 积分 / 5 小时 … Lite / Pro 即将上线"
     // 判 paid 的锚点是"¥ 非0 /月"和"公测…结束/付费档位…上线": 只要免费档还在, 价格标记就是 0。
+    // ⚠ 2026-12-31 实测: 该页已改为 Next.js 客户端渲染, 静态 HTML 只剩"套餐加载中..."(价格由
+    //   /commerce/catalog/packages 下发, 实测返回 items: []), 静态正则从此匹配不到任何标记 →
+    //   巡检会连续记 health 异常(仪表盘可见)并按"沿用上次判定"运行。保留本条是为了页面改回
+    //   静态渲染/数据接口恢复时能自动复活; 期间商汤"限时免费是否结束"需人工核对。
     page: {
       free: /公测期完全免费|¥\s*0\s*\/\s*月/,
       paid: /公测(期)?(已)?结束|公测(已)?截止|付费档位(已|正式)(上线|推出)|恢复收费|不再免费|¥\s*[1-9]\d*\s*\/\s*月/,
@@ -1813,10 +1855,16 @@ async function watchPromoPages() {
     }
     // 一个关注模型都没匹配到 = 页面结构大概率改版了。这种失败最阴险: HTTP 抓取是"成功"的,
     // 但结论永远不再更新, 巡检会静默失效、悄悄退回人工维护 —— 所以必须显式记为异常。
+    // ⚠ 2026-12-31 文案分型: page 模式(整页判定)下 matched=0 的真实原因是 free/paid 两个正则
+    //   都没命中, 与"模型标题没匹配上"是两件事 —— 实测 sensenova 已改为 Next.js 客户端渲染,
+    //   静态正文只剩"套餐加载中..."(价格由 /commerce/catalog/packages 下发, 该接口实测返回空),
+    //   旧文案"未匹配到任何关注模型"会误导排查方向。
     if (matched === 0) {
       const h = st.health[w.pname] || { failCount: 0 }
       h.failCount = (h.failCount || 0) + 1
-      h.lastError = `公告页已抓通，但未匹配到任何关注模型（共 ${w.models.length} 个），页面结构可能已改版`
+      h.lastError = w.page
+        ? '公告页已抓通，但未匹配到免费/收费标记（页面可能已改为前端渲染，价格需人工核对）'
+        : `公告页已抓通，但未匹配到任何关注模型（共 ${w.models.length} 个），页面结构可能已改版`
       h.lastFailAt = at
       st.health[w.pname] = h
       console.warn(`[promo] ${w.pname}: ${h.lastError} (连续 ${h.failCount} 次)`)

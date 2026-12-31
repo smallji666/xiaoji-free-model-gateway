@@ -235,6 +235,61 @@ function checkPureParsers() {
   const OLD_RE = /Last updated:\s*(\d{4}-\d{2}-\d{2})/
   ok(!OLD_RE.test(NEW_FMT), '负向自检：旧正则对新格式确实匹配不到（守卫不是恒真）')
 
+  // parseFreellmReadme：上游 2026-12-24 改版后的新结构（PROVIDER_DETAILS）。离线夹具覆盖
+  // 「能解析」+「计费口径/无速率证据/截断/退役 id/本地 host 一条都不收」的反断言。
+  const parseReadme = extractFn(src, 'parseFreellmReadme')
+  const FIX = [
+    '<!-- BEGIN_PROVIDER_DETAILS -->',
+    '<a id="good"></a>',
+    '### <img src="x" /> <a href="https://x" target="_blank" rel="noopener">Good AI</a>',
+    'Base URL: `https://api.good.example/v1` · <strong><a href="#">Get API Key</a></strong>',
+    '| Model ID | Context | Max Output | Modality | Rate Limit |',
+    '| :--- | :---: | :---: | :--- | :--- |',
+    '| <a href="#"><code>good-1</code></a> | 1M | 65K | Text | 20 RPM |',
+    '| <a href="#"><code>good-free</code></a> | 1M | 65K | Text | Unlimited for free models |',
+    '| <a href="#"><code>good-paid</code></a> | 1M | 65K | Text | Dynamic (30 RPM) |',
+    '| <a href="#"><code>good-credit</code></a> | 1M | 65K | Text | 1 credit/day |',
+    '| <a href="#"><code>good-dash</code></a> | 1M | 65K | Text | - |',
+    '| <a href="#"><code>good-see</code></a> | 1M | 65K | Text | See provider |',
+    '| <a href="#"><code>good-varies</code></a> | 1M | 65K | Text | Varies by model and account |',
+    '| <a href="#"><code>good-trunc..</code></a> | 1M | 65K | Text | 20 RPM |',
+    '| <a href="#"><code>glm-x-retired</code></a> | 1M | 65K | Text | 20 RPM |',
+    '<a id="dual"></a>',
+    '### <a href="https://x" target="_blank" rel="noopener">Dual AI</a>',
+    '- **Global:** `https://api.dual.example/v1` · <strong><a href="#">Key</a></strong>',
+    '- **CN:** `https://api.dual.example.cn/v1` · <strong><a href="#">Key</a></strong>',
+    '| Model ID | Context | Max Output | Modality | Rate Limit |',
+    '| :--- | :---: | :---: | :--- | :--- |',
+    '| <a href="#"><code>dual-1</code></a> | 128K | 4K | Text | 15 RPM, 20K TPD |',
+    '<a id="local"></a>',
+    '### <a href="https://x" target="_blank" rel="noopener">Local AI</a>',
+    'Base URL: `http://127.0.0.1:8080/v1`',
+    '| Model ID | Context | Max Output | Modality | Rate Limit |',
+    '| :--- | :---: | :---: | :--- | :--- |',
+    '| <a href="#"><code>local-1</code></a> | 1M | 65K | Text | 20 RPM |',
+    '<!-- END_PROVIDER_DETAILS -->',
+  ].join('\n')
+  const H = parseReadme(FIX)
+  ok(H['api.good.example'] && H['api.good.example'].models.join(',') === 'good-1,good-free',
+    'parseFreellmReadme：新版 PROVIDER_DETAILS 解析出 Base URL + 模型（只收有免费速率证据的）', JSON.stringify(H))
+  ok(!H['api.good.example'].models.includes('good-paid') && !H['api.good.example'].models.includes('good-credit'),
+    '⚠ 反断言：Dynamic / credit 计费口径一条都不收', JSON.stringify(H['api.good.example']))
+  ok(!H['api.good.example'].models.some((x) => /dash|see|varies|\.\.|retired/.test(x)),
+    '⚠ 反断言：- / See provider / Varies / 截断 id / 退役 id 都不收')
+  ok(H['api.dual.example'] && H['api.dual.example.cn'], '双地区 URL（Global/CN）两个 host 都产出', Object.keys(H).join(','))
+  ok(!H['127.0.0.1'] && !H['localhost'], '本地/回环 host 被丢弃')
+  ok((() => { try { parseReadme('no blocks here'); return false } catch (e) { return /PROVIDER_DETAILS/.test(e.message) } })(),
+    '无 PROVIDER_DETAILS 区块时抛错（不静默返回空）')
+
+  // isSourceCollapse：源解析结果骤降保护（2026-12-31）。上轮贡献 >=4 家、本轮不足一半 → 判骤降。
+  const collapse = extractFn(src, 'isSourceCollapse')
+  ok(collapse(3, 10) === true && collapse(4, 10) === true,
+    'isSourceCollapse：上轮 10 家 → 本轮 ≤4 家判为骤降（走沿用，不让名单静默缩水）')
+  ok(collapse(5, 10) === false && collapse(10, 10) === false,
+    'isSourceCollapse：本轮 5 家（刚好一半）不算骤降')
+  ok(collapse(1, 3) === false && collapse(0, 2) === false,
+    'isSourceCollapse：上轮不足 4 家的小源不触发（不误伤 openrouter 单 host）')
+
   const jsStr = extractFn(src, 'jsStrForHtml')
   ok(jsStr('abc') === '"abc"', 'jsStrForHtml：普通串 → JSON 字符串字面量')
   const evil = 'a\'"\\</script>&\u2028$&'
